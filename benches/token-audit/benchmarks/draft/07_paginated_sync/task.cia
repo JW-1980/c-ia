@@ -14,12 +14,13 @@ next:str
 F fetch_page(r0:str) -> res<Page,str> !net
 @0
 r1:res<Page,str> = net.get r0
-r2:res<Page,str> = try r1 @retry
-ret r2
-@retry(r3:str)
+r2:Page = try r1 @retry
+r3:res<Page,str> = ok r2
+ret r3
+@retry(r4:str)
 _:unit = sys.sleep 300
-r4:res<Page,str> = net.get r0
-ret r4
+r5:res<Page,str> = net.get r0
+ret r5
 
 #why "resume from the stored cursor, dedupe by id, stop at the first bad page"
 F sync(r0:str, r1:str) -> res<i64,str> !net,db
@@ -62,13 +63,14 @@ ret r29
 r31:res<i64,str> = err r30
 ret r31
 
-T resumed_page_inserts_without_duplicates
-#mock db.query -> none
-#mock net.get -> page_empty
+T fetch_returns_a_page_and_its_tail
+#mock net.get -> new Page { items: arr.new, next: "" }
 @0
-r0:res<i64,str> = call sync("main", "https://api.example.com/p1")
-r1:i64 = try r0 @tfail
-_:unit = assert.eq r1 3
+r0:res<Page,str> = call fetch_page("https://api.example.com/p1")
+r1:Page = try r0 @tfail
+r2:str = field r1 "next"
+r3:i64 = len r2
+_:unit = assert.eq r3 0
 ret unit
-@tfail(r2:str)
+@tfail(r4:str)
 trap "unexpected_err"

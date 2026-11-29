@@ -72,10 +72,10 @@ ret r31
 T partner_tier_and_cap
 #mock db.query "SELECT pct FROM rate_by_tier WHERE tier=$1" -> some(Rate { tier: "partner", pct: 10 })
 #mock db.query "SELECT cap FROM tenant_cap WHERE tenant=$1" -> some(5000)
-#mock gate -> minted
+#mock gate -> "test_agent"
 @0
 r0:Quote = new Quote { sku: "SKU1", qty: 100, unit: 100, tenant: "t1" }
-r1:auth<Agent> = call minted()
+r1:auth<Agent> = "test_agent"
 r2:res<i64,str> = call price(r0, r1)
 r3:i64 = try r2 @tfail
 _:unit = assert.eq r3 5000

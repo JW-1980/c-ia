@@ -220,7 +220,7 @@ def verification_cmd(task: str, lang: str, workdir: Path) -> list[str]:
     # CIA: parse + verify only. There is no interpreter yet, so a CIA run is
     # labelled `check_only` and never counted as verified without a human oracle.
     cia = ROOT / "target" / "debug" / "cia"
-    return [str(cia), "check", "task.cia"]
+    return ["sh", "-c", f"{cia} check task.cia && {cia} test task.cia"]
 
 
 # --------------------------------------------------------------------------- #
@@ -254,71 +254,98 @@ def cmd_run(args: argparse.Namespace) -> int:
     tdir = task_dir(args.task)
     prompt = build_prompt(args.task, args.lang)
 
-    if args.usage_json:
-        blob = json.loads(Path(args.usage_json).read_text())
-        text = blob.get("result", "")
-        elapsed = float(blob.get("duration_ms", 0)) / 1000.0
-    else:
-        blob = run_agent(prompt, timeout=args.timeout)
-        text = blob.get("result", "")
-        elapsed = float(blob.get("duration_ms", 0)) / 1000.0
-
-    usage = normalize_usage(blob)
-    micros = cost_micros(usage, prices[args.model])
-
     outdir = TRIAL / args.task / args.lang
     outdir.mkdir(parents=True, exist_ok=True)
     ext = LANG_EXT[args.lang]
     src = outdir / f"{args.model.replace('/', '_')}.{ext}"
-    src.write_text(extract_code(text))
 
+    # A recorded run may be one object or a list of turns.
+    recorded = None
+    if args.usage_json:
+        payload = json.loads(Path(args.usage_json).read_text())
+        recorded = payload if isinstance(payload, list) else [payload]
+
+    total_turns = 0
     verified = False
-    note = ""
-    if src.exists() and src.stat().st_size > 0:
-        workdir = Path(tempfile.mkdtemp(prefix="cia-trial-"))
-        try:
-            shutil.copy(src, workdir / f"task.{ext}")
-            cmd = verification_cmd(args.task, args.lang, workdir)
-            if args.lang == "cia" and not Path(cmd[0]).exists():
-                note = "cia_binary_missing"
-            else:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout, cwd=workdir)
-                verified = proc.returncode == 0
-                if not verified:
-                    note = (proc.stdout + proc.stderr).strip().splitlines()[:1][0:1] and \
-                           (proc.stdout + proc.stderr).strip().splitlines()[0] or "verify_failed"
-        finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+    last_code = ""
+    last_diag = ""
+    history: list[str] = []
 
-    if args.lang == "cia" and verified:
-        note = note or "check_only"
-        verified = False  # no interpreter yet: never claim execution
+    for turn in range(1, args.turns + 1):
+        total_turns = turn
+        if recorded is not None:
+            if turn > len(recorded):
+                break
+            blob = recorded[turn - 1]
+            text = blob.get("result", "")
+            elapsed = float(blob.get("duration_ms", 0)) / 1000.0
+        else:
+            prompt = prompt_for_turn(prompt, history, last_code, last_diag)
+            blob = run_agent(prompt, timeout=args.timeout)
+            text = blob.get("result", "")
+            elapsed = float(blob.get("duration_ms", 0)) / 1000.0
 
-    row = Row(
-        task=args.task,
-        lang=args.lang,
-        model=args.model,
-        turn=1,
-        input=usage.input,
-        cache_write=usage.cache_write,
-        cache_read=usage.cache_read,
-        output=usage.output,
-        verified=verified,
-        micros=micros,
-        seconds=elapsed,
-        note=note,
-    )
-    LEDGER.parent.mkdir(parents=True, exist_ok=True)
-    with LEDGER.open("a") as fh:
-        fh.write(json.dumps(asdict(row)) + "\n")
+        usage = normalize_usage(blob)
+        micros = cost_micros(usage, prices[args.model])
 
-    print(
-        f"{args.task}/{args.lang} {args.model}: "
-        f"in={usage.input} cw={usage.cache_write} cr={usage.cache_read} out={usage.output} "
-        f"=> ${micros/1_000_000:.4f} verified={verified}"
-        + (f" ({note})" if note else "")
-    )
+        code = extract_code(text)
+        src.write_text(code)
+        last_code = code
+
+        verified = False
+        note = ""
+        if code.strip():
+            workdir = Path(tempfile.mkdtemp(prefix="cia-trial-"))
+            try:
+                shutil.copy(src, workdir / f"task.{ext}")
+                cmd = verification_cmd(args.task, args.lang, workdir)
+                if args.lang == "cia" and not Path(cmd[-1].split()[0]).exists() and not Path(cmd[0]).exists():
+                    note = "cia_binary_missing"
+                else:
+                    proc = subprocess.run(cmd, capture_output=True, text=True,
+                                          timeout=args.timeout, cwd=workdir)
+                    verified = proc.returncode == 0
+                    if not verified:
+                        out = (proc.stdout + proc.stderr).strip()
+                        last_diag = out[-4000:]
+                        note = out.splitlines()[0] if out else "verify_failed"
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+
+        row = Row(
+            task=args.task, lang=args.lang, model=args.model, turn=turn,
+            input=usage.input, cache_write=usage.cache_write,
+            cache_read=usage.cache_read, output=usage.output,
+            verified=verified, micros=micros, seconds=elapsed, note=note,
+        )
+        LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        with LEDGER.open("a") as fh:
+            fh.write(json.dumps(asdict(row)) + "\n")
+
+        print(
+            f"turn {turn} {args.task}/{args.lang} {args.model}: "
+            f"in={usage.input} cw={usage.cache_write} cr={usage.cache_read} out={usage.output} "
+            f"=> ${micros/1_000_000:.4f} verified={verified}"
+            + (f" ({note})" if note and not verified else "")
+        )
+        if verified:
+            break
+        history.append(last_diag)
+
+    print(f"session: {args.task}/{args.lang} {args.model} turns={total_turns} verified={verified}")
     return 0
+
+
+def prompt_for_turn(base: str, history: list[str], last_code: str, last_diag: str) -> str:
+    """Turn N>1: show the previous attempt and its diagnostics, nothing else."""
+    if not history:
+        return base
+    failed = last_code if last_code else "(no code produced)"
+    return (
+        f"{base}\n\nYour previous attempt failed verification.\n"
+        f"--- previous code ---\n{failed}\n--- diagnostics ---\n{last_diag}\n"
+        "Fix the specific failure. Output the complete corrected file."
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -463,6 +490,8 @@ def main(argv: list[str]) -> int:
     r.add_argument("--lang", required=True, choices=sorted(LANG_EXT))
     r.add_argument("--model", default="claude-sonnet-5.5")
     r.add_argument("--usage-json", help="price a recorded agent JSON instead of running one")
+    r.add_argument("--turns", type=int, default=3,
+                   help="max turns: run, verify, feed diagnostics back, retry (default 3)")
     r.add_argument("--timeout", type=int, default=900)
     r.set_defaults(func=cmd_run)
 

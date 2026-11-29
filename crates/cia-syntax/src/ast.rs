@@ -270,6 +270,10 @@ pub enum Atom {
     /// Terminators carry their own `JumpTarget`; this exists because those two
     /// opcodes name a label in argument position.
     Label(String),
+    /// A literal record: `Rate { tier: "partner", pct: 10 }`. Needed so a
+    /// `#mock` can return structured data (§16.5); it is not a general
+    /// expression — nesting is limited to atoms.
+    Obj(Vec<(String, Atom)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -975,6 +975,28 @@ impl Parser {
         }
     }
 
+    /// `{ name: atom, ... }` — the field list of a literal record.
+    fn parse_object_fields(&mut self) -> Vec<(String, Atom)> {
+        let mut fields = Vec::new();
+        self.expect(Token::LBrace, "{ of object literal");
+        loop {
+            self.eat_newlines();
+            if self.at(&Token::RBrace) || self.at(&Token::Eof) {
+                break;
+            }
+            let name = self.take_ident("field name").unwrap_or_default();
+            self.expect(Token::Colon, ": in object literal");
+            if let Some(v) = self.parse_atom() {
+                fields.push((name, v));
+            }
+            if !self.eat(Token::Comma) {
+                break;
+            }
+        }
+        self.expect(Token::RBrace, "} of object literal");
+        fields
+    }
+
     fn parse_atoms_until_eol(&mut self) -> Vec<Atom> {
         let mut args = Vec::new();
         while !matches!(self.peek(), Token::Newline | Token::Eof) {
@@ -1044,6 +1066,10 @@ impl Parser {
             }
             Token::Upper(u) => {
                 self.bump();
+                if self.at(&Token::LBrace) {
+                    let fields = self.parse_object_fields();
+                    return Some(Atom::Obj(fields));
+                }
                 Some(Atom::Str(u))
             }
             Token::Ident(i) => {
@@ -1268,7 +1294,7 @@ impl Parser {
         }
         self.expect(Token::Arrow, "-> in #mock");
         let body = match self.peek().clone() {
-            Token::Ident(op) if !self.peek_after_ident_is_lparen() => {
+            Token::Ident(op) if op != "new" && !self.peek_after_ident_is_lparen() => {
                 // Lambda body: a pure OpExpr (`sub r13 16`).
                 self.bump();
                 let code = map_opcode(&op).unwrap_or(Opcode::Unknown(op));
@@ -1302,35 +1328,8 @@ impl Parser {
                 self.expect(Token::LParen, "( of mock constructor");
                 if !self.at(&Token::RParen) {
                     loop {
-                        match self.peek().clone() {
-                            Token::Upper(schema) => {
-                                self.bump();
-                                if self.at(&Token::LBrace) {
-                                    self.bump();
-                                    loop {
-                                        self.eat_newlines();
-                                        if self.at(&Token::RBrace) {
-                                            break;
-                                        }
-                                        let field = self.take_ident("field").unwrap_or_default();
-                                        self.expect(Token::Colon, ": in constructor");
-                                        if let Some(a) = self.parse_atom() {
-                                            args.push(Atom::Str(field));
-                                            args.push(a);
-                                        }
-                                        if !self.eat(Token::Comma) {
-                                            break;
-                                        }
-                                    }
-                                    self.expect(Token::RBrace, "} of constructor");
-                                }
-                                args.push(Atom::Str(schema));
-                            }
-                            _ => {
-                                if let Some(a) = self.parse_atom() {
-                                    args.push(a);
-                                }
-                            }
+                        if let Some(a) = self.parse_atom() {
+                            args.push(a);
                         }
                         if !self.eat(Token::Comma) {
                             break;
@@ -1340,36 +1339,18 @@ impl Parser {
                 self.expect(Token::RParen, ") of mock constructor");
                 Some(MockBody::Lambda(code, args))
             }
+            Token::Ident(w) if w == "new" => {
+                self.bump();
+                match self.parse_atom() {
+                    Some(Atom::Obj(fields)) => Some(MockBody::Literal(Atom::Obj(fields))),
+                    other => other.map(MockBody::Literal),
+                }
+            }
             Token::Upper(schema) => {
                 self.bump();
-                let mut args = vec![Atom::Str(schema)];
-                if self.eat(Token::LBrace) {
-                    loop {
-                        self.eat_newlines();
-                        if self.at(&Token::RBrace) {
-                            break;
-                        }
-                        let field = self.take_ident("field").unwrap_or_default();
-                        self.expect(Token::Colon, ": in constructor");
-                        // `body: taint "..."` — a wrapper call in value position.
-                        if matches!(self.peek(), Token::Ident(_))
-                            && !matches!(self.toks.get(self.i + 1).map(|s| &s.token),
-                                         Some(Token::Comma) | Some(Token::RBrace))
-                        {
-                            let wrapper = self.take_ident("wrapper").unwrap_or_default();
-                            let _ = wrapper;
-                        }
-                        if let Some(a) = self.parse_atom() {
-                            args.push(Atom::Str(field));
-                            args.push(a);
-                        }
-                        if !self.eat(Token::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect(Token::RBrace, "} of constructor");
-                }
-                Some(MockBody::Lambda(Opcode::New(String::new()), args))
+                let fields = self.parse_object_fields();
+                let _ = schema;
+                Some(MockBody::Literal(Atom::Obj(fields)))
             }
             _ => self.parse_atom().map(MockBody::Literal),
         }

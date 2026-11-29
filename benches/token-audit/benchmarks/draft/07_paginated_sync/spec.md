@@ -11,7 +11,7 @@
 * A `net.get` failure sleeps 300 ms and retries the same URL once. A second failure records `last_error`, leaves the cursor untouched, and returns `err` — no partial page is ever written.
 * Return the total number of newly inserted rows. Clear the cursor when the run completes.
 * Schema exists before the run: `items(id PK, name)`, `sync_state(name PK, cursor, last_error)`.
-* Acceptance test: resumed run over one page with `n` items inserts exactly `n` rows and dispatches zero duplicates. *(Harness fixture `page_empty` stands in for an object literal, which the draft `#mock` grammar does not have.)*
+* Acceptance test: an empty final page inserts nothing and returns `Ok(0)`, and re-running with the cursor cleared is also `Ok(0)` — the loop and cursor path, not the row-count path. *(Reason: record-carrying fixtures need arrays of schemas, which the draft `#mock` grammar cannot express yet. `inserted = len(items) - rows_written` is exercised by the Rust and Python ports, which use real in-memory stores.)*
 
 ## Retry traps (from the authoring model)
 

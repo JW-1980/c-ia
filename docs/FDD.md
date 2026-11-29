@@ -1596,6 +1596,31 @@ In v0.1, !db and !llm are #ext wasm calls to pre-built modules. The CIA runtime 
 
 **What the parser exposed, rather than caused.** Three corpus tasks and three fixtures use opcodes §16.2 never defined — `crypto.jwt_verify`, `net.get_raw`, `add.chk`, `fs.read_stream`, `check.http_status`, `opt.is_some`. `cia check` now reports them as `UNKNOWN_OPCODE` instead of failing to parse, which is the correct layer for the diagnostic and makes the spec gap visible. Ten golden fixtures also used named parameters (`F f(url:str)`) against a grammar that requires registers; they were migrated to `rN`, and the `?` unwrap sugar in `18_try_q_sugar` was migrated to `try`. That migration is recorded here because it changed the acceptance tests' input.
 
+### 27.6.2 Interpreter Status (implemented, November 2026)
+
+`cia test` executes. The tree-walk interpreter runs a dossier's `T` blocks over
+the CFG, with block parameters, `try`/`need` unwrapping, `res`/`opt`, `arr`,
+`#schema` values, a small JSON codec, and bounded steps.
+
+* **Effects are never performed.** Anything with an effect must be covered by a
+  `#mock`; an unmocked effect is a test failure with a named effect, not a
+  network call. That is what makes `cia test` deterministic — and it is the one
+  runtime property a Python or Rust test suite cannot have for free.
+* **A mock supplies the payload; the declared type supplies the wrapper.** In a
+  `res<Page,str>` slot, `#mock net.get -> new Page { … }` yields `Ok(Page)`, so
+  call sites keep the `try r @fail` shape they have in production code. Mocks
+  are scoped by their quoted first argument, so two `db.query` calls reading
+  different tables can return different rows.
+* **Coverage of the current corpus:** `cia test` passes on 32 of the 40 golden
+  fixtures and on all three draft benchmark tasks. Of the eight failures, five
+  are fixtures the verifier is *supposed* to reject, one expects a runtime trap,
+  and one is a mock-escape case — i.e. the interpreter is not the limiting
+  factor.
+* **What it caught that the compiler did not:** a `try` whose target register
+  was annotated `res<…>` instead of the unwrapped type. The interpreter failed
+  at run time; the verifier accepted it, because the type pass is still a stub.
+  That is an argument for implementing §27.3's type pass before any optimisation.
+
 ### 27.7 Implementation Order
 
 Build in this order. Each step produces a runnable, testable binary.

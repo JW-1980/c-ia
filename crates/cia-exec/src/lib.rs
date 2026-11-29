@@ -13,6 +13,7 @@
 
 pub mod bytecode;
 pub mod interpreter;
+pub mod json;
 pub mod mocks;
 pub mod runtime;
 pub mod value;
