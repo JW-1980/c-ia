@@ -1,0 +1,10 @@
+# Broken: scope violation (cia patch targeting outside scope)
+# Expected: E|SCOPE_VIOLATION|L1
+
+#cap env
+#version V1
+
+F outside_scope() -> i64
+@0
+  r0:i64 = 1
+  ret r0

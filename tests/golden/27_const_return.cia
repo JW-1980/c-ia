@@ -1,0 +1,10 @@
+# Broken: effectful function returns a constant
+# Expected: E|CONST_RETURN|L3
+
+#cap net
+#version V1
+
+F bad_fetch() -> i64 !net
+@0
+  r0:i64 = 200
+  ret r0

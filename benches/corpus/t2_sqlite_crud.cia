@@ -1,0 +1,40 @@
+# CIA — Benchmark Corpus: T2 SQLite CRUD
+# Task: Insert N records, query with parameterized filter, update one, delete by ID, report counts.
+# Effects: db.query, db.exec, auth<Role>
+
+#version V1
+#cap db
+#schema Record { id:i64, label:str, value:i64 }
+
+F crud_workflow(db_path:str, filter_label:str) -> (i64, i64, i64) !db
+#why "Insert, query, update, delete — report row counts"
+@0
+  r0:res<i64,str> = db.exec "INSERT INTO records (label, value) VALUES ('alpha', 10), ('beta', 20), ('gamma', 30)" db_path
+  r1:i64 = try r0 @exec_err
+  r2:res<[Record],str> = db.query "SELECT id, label, value FROM records WHERE label=$1" (filter_label) db_path
+  r3:[Record] = try r2 @query_err
+  r4:i64 = arr.len r3
+  r5:res<i64,str> = db.exec "UPDATE records SET value=99 WHERE id=$1" (r3.0.id) db_path
+  r6:i64 = try r5 @update_err
+  r7:res<i64,str> = db.exec "DELETE FROM records WHERE id=$1" (r3.0.id) db_path
+  r8:i64 = try r7 @delete_err
+  r9:res<i64,str> = db.query "SELECT COUNT(*) FROM records" () db_path
+  r10:i64 = try r9 @count_err
+  r11:i64 = 3
+  r12:i64 = sub r11 r8
+  ret (r1, r4, r10)
+@exec_err(e:str)
+  emit NEXT
+  ret (0, 0, 0)
+@query_err(e:str)
+  emit NEXT
+  ret (0, 0, 0)
+@update_err(e:str)
+  emit NEXT
+  ret (0, 0, 0)
+@delete_err(e:str)
+  emit NEXT
+  ret (0, 0, 0)
+@count_err(e:str)
+  emit NEXT
+  ret (0, 0, 0)

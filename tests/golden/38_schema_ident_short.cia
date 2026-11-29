@@ -1,0 +1,10 @@
+# Broken: #schema name too short (1 char)
+# Expected: E|SCHEMA_NAME_SHORT|L2
+
+#version V1
+#schema A { x:i64 }
+
+F build() -> A
+@0
+  r0:A = {x:1}
+  ret r0

@@ -1,0 +1,42 @@
+# CIA — Benchmark Corpus: T1 HTTP + JSON filtering
+# Task: Fetch a paginated JSON API, filter items where price > threshold, sum the total.
+# Effects: net.get, json.parse, json.dump, schema
+
+#version V1
+#cap net
+#schema Item { id:i64, price:f64, name:str }
+
+F sum_over_threshold(url:str, threshold:f64) -> f64 !net
+#why "Fetch items, filter by price, sum totals"
+@0
+  r0:res<str,str> = net.get url
+  r1:str = try r0 @fetch_err
+  r2:res<[Item],str> = json.parse r1 #schema Item
+  r3:[Item] = try r2 @parse_err
+  r4:i64 = arr.len r3
+  r5:f64 = 0.0
+  r6:i64 = 0
+@loop(r5, r6, r3)
+  r7:bool = ge r9 r4
+  br r7 @done @filter
+@filter
+  r8:opt<Item> = arr.get r11 r9
+  r9:Item = need r8 @no_item
+  r10:f64 = field.price r9
+  r11:bool = gt r10 r6
+  br r11 @accumulate @next
+@accumulate
+  r5:f64 = add r5 r10
+  r9:i64 = add r9 1
+  loop @loop(r5, r9, r11)
+@next
+  r9:i64 = add r9 1
+  loop @loop(r5, r9, r11)
+@done
+  ret r5
+@fetch_err(e:str)
+  emit NEXT
+  ret 0.0
+@parse_err(e:str)
+  emit NEXT
+  ret 0.0

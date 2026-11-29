@@ -1,0 +1,13 @@
+# Broken: r3 assigned twice (SSA violation)
+# Expected: E|SSA_VIOLATION|L4|reg=r3
+
+#cap env
+#version V1
+
+F bad() -> i64
+@0
+  r0:i64 = 1
+  r3:i64 = add r0 1
+  r1:i64 = 2
+  r3:i64 = mul r1 2
+  ret r3

@@ -1,0 +1,19 @@
+# Valid: #mock with lambda body
+# Expected: cia check passes; mock targets are inside T-block
+
+#cap env
+#version V1
+
+F compute(x:i64) -> i64
+@0
+  r0:i64 = get_input
+  r1:i64 = mul r0 2
+  ret r1
+
+T test_compute
+#mock get_input = 21
+@0
+  r0:i64 = call compute(21)
+  r1:i64 = 42
+  assert.eq r0 r1
+  ret true

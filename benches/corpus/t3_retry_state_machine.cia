@@ -1,0 +1,43 @@
+# CIA — Benchmark Corpus: T3 Retry state machine
+# Task: Fetch with exponential backoff, max 5 retries, emit NEXT on success or ASK on failure.
+# Effects: net.get, emit, ask, loop
+
+#version V1
+#cap net,env
+#schema RetryResult { attempts:i64, status:i64, error:str }
+
+F fetch_with_retry(url:str) -> RetryResult !net,env
+#why "Exponential backoff: 1s, 2s, 4s, 8s, 16s; max 5 attempts"
+@0
+  r0:i64 = 1
+  r1:i64 = 5
+  r2:i64 = 1000
+  r3:i64 = 0
+@retry_loop(r0, r1, r2, r3)
+  r4:res<i64,str> = net.get url
+  r5:i64 = try r4 @http_err
+  r6:i64 = 200
+  r7:bool = eq r5 r6
+  br r7 @success @backoff
+@success
+  r8:RetryResult = {attempts:r0, status:r5, error:""}
+  emit NEXT
+  ret r8
+@backoff
+  r9:i64 = add r3 1
+  r10:bool = ge r9 r1
+  br r10 @give_up @wait
+@wait
+  r11:i64 = mul r2 r2
+  sys.sleep r11
+  r12:i64 = add r0 1
+  r0:i64 = add r0 1
+  loop @retry_loop(r0, r1, r11, r9)
+@give_up
+  r8:RetryResult = {attempts:r9, status:0, error:"max_retries_exceeded"}
+  emit ASK
+  ret r8
+@http_err(e:str)
+  r10:i64 = add r3 1
+  r11:bool = ge r10 r1
+  br r11 @give_up @wait

@@ -1,0 +1,20 @@
+# Valid: ctx type for sub-agent invocation
+# Expected: cia check passes
+
+#cap llm,net
+#version V1
+
+F summarize(url:str) -> str !llm,net
+#ctx {url: str, max_tokens: i64}
+@0
+  r0:res<str,str> = net.get url
+  r1:str = try r0 @err
+  r2:res<str,str> = llm.call "Summarize this:" (r1)
+  r3:str = try r2 @llm_err
+  ret r3
+@err(e:str)
+  emit NEXT
+  ret "unavailable"
+@llm_err(e:str)
+  emit NEXT
+  ret "summarization failed"

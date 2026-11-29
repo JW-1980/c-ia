@@ -1,0 +1,19 @@
+# Broken: try after dominating need (infeasible err path)
+# Expected: I|INFEASIBLE_ERR|L10|dominated_by=L9
+
+#cap net,fs
+#version V1
+
+F infeasible(x:opt<i64>) -> i64
+@0
+  r0:bool = opt.is_some r0
+  br r0 @has @missing
+@has
+  r1:i64 = need r0 @missing
+  r2:res<i64,str> = net.get "https://example.test"
+  r3:i64 = try r2 @err
+  ret r3
+@missing
+  ret 0
+@err(e:str)
+  ret -1

@@ -1,0 +1,20 @@
+# Valid: M block with #registry and #ref
+# Expected: cia check passes
+
+#cap env
+#version V1
+
+F version() -> str
+@0
+  r0:str = "1.0.0"
+  ret r0
+
+M registry
+#registry
+  name = "cia-math"
+  version = "0.1.0"
+  entry = "sum_discounted"
+#ref GH-42
+  "Depends on rate lookup"
+#ref GH-43
+  "Needs mock for net.get"

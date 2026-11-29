@@ -1,0 +1,14 @@
+# Broken: oracle hash mismatch
+# Note: The dossier hash will not match the oracle file hash.
+# Expected: E|ORACLE_HASH_MISMATCH
+
+#cap net
+#version V1
+
+F fetch(url:str) -> i64 !net
+@0
+  r0:res<i64,str> = net.get url
+  r1:i64 = try r0 @err
+  ret r1
+@err(e:str)
+  ret 0

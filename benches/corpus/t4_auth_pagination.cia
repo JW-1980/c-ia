@@ -1,0 +1,37 @@
+# CIA — Benchmark Corpus: T4 Auth check + pagination + HMAC
+# Task: Verify a JWT, list paginated resources, compute a signed response.
+# Effects: sys.secret, net.post, auth<Admin>, json.dump
+
+#version V1
+#cap net,env
+#schema Page { items:[str], next_offset:i64 }
+
+F auth_paginated_request(token:secret<str>, offset:i64) -> res<Page,str> !net,env
+#why "Verify JWT, fetch paginated data, sign response"
+@0
+  r0:str = sys.secret "JWT_SECRET"
+  r1:res<auth<Admin>,str> = verify_session r0
+  r2:auth<Admin> = try r1 @auth_err
+  r3:str = auth.user_id r2
+  r4:res<str,str> = net.post "https://api.example/items" (str.fmt "Authorization: Bearer {}\nOffset: {}" (r0 r3))
+  r5:str = try r4 @post_err
+  r6:res<Page,str> = json.parse r5 #schema Page
+  r7:Page = try r6 @parse_err
+  r8:str = str.fmt "user={}&offset={}&sig=" (r3 r3)
+  r9:str = sys.hmac r8 r0
+  r10:str = str.fmt "{}{}" (r8 r9)
+  r11:res<i64,str> = net.post "https://api.example/sign" r10
+  r12:i64 = try r11 @sign_err
+  ret r7
+@auth_err(e:str)
+  emit ASK
+  ret err:e
+@post_err(e:str)
+  emit NEXT
+  ret err:e
+@parse_err(e:str)
+  emit NEXT
+  ret err:"invalid_page"
+@sign_err(e:str)
+  emit NEXT
+  ret r7

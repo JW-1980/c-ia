@@ -1,0 +1,10 @@
+# Broken: declared !net but no effect opcode used
+# Expected: E|DEAD_EFFECT|L3
+
+#cap net
+#version V1
+
+F noop() -> i64 !net
+@0
+  r0:i64 = 42
+  ret r0

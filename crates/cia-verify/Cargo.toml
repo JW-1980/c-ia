@@ -1,0 +1,8 @@
+[package]
+name = "cia-verify"
+version = "0.1.0"
+edition = "2021"
+description = "SSA checker, type checker, and capability verifier for CIA dossiers"
+
+[dependencies]
+cia-syntax = { path = "../cia-syntax" }

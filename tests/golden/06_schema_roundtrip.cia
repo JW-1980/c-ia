@@ -1,0 +1,22 @@
+# Valid: JSON schema roundtrip
+# Expected: cia check passes
+
+#cap fs
+#version V1
+#schema Config { host:str, port:i64, tls:bool }
+
+F load_config(path:str) -> Config !fs
+@0
+  r0:res<str,str> = fs.read path
+  r1:str = try r0 @read_err
+  r2:res<obj,str> = json.parse r1 #schema Config
+  r3:obj = try r2 @parse_err
+  r4:str = field.host r3
+  r5:i64 = field.port r3
+  r6:bool = field.tls r3
+  r7:Config = {host:r4, port:r5, tls:r6}
+  ret r7
+@read_err(e:str)
+  trap "cannot read config"
+@parse_err(e:str)
+  trap "invalid config JSON"

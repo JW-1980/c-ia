@@ -1,0 +1,19 @@
+# Valid: conditional br with family forms
+# Expected: cia check passes
+
+#cap env
+#version V1
+
+F classify(x:i64, y:i64) -> str
+@0
+  r0:bool = ge x y
+  br r0 @ge @lt
+@ge
+  r1:bool = eq x y
+  br r1 @eq @gt
+@eq
+  ret "equal"
+@gt
+  ret "greater"
+@lt
+  ret "less"

@@ -1,0 +1,10 @@
+# Broken: patch with two inserts at the same line
+# Expected: E|PATCH_COLLISION|L5
+
+#cap env
+#version V1
+
+F collided() -> i64
+@0
+  r0:i64 = 1
+  ret r0

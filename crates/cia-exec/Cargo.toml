@@ -1,0 +1,9 @@
+[package]
+name = "cia-exec"
+version = "0.1.0"
+edition = "2021"
+description = "Tree-walk interpreter and bytecode runner for CIA dossiers"
+
+[dependencies]
+cia-syntax = { path = "../cia-syntax" }
+cia-verify = { path = "../cia-verify" }

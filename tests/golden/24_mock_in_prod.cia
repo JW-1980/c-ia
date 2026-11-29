@@ -1,0 +1,12 @@
+# Broken: #mock outside T-block
+# Expected: E|MOCK_IN_PROD|L3
+
+#cap env
+#version V1
+
+F compute() -> i64
+@0
+  r0:i64 = get_input
+  ret r0
+
+#mock get_input = 42

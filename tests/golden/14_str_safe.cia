@@ -1,0 +1,11 @@
+# Valid: str.fmt with secret<T> — must reject at runtime
+# Expected: cia check passes source; runtime rejects str.fmt(secret)
+
+#cap env
+#version V1
+
+F log_token() -> str
+@0
+  r0:secret<str> = sys.secret "API_TOKEN"
+  r1:str = str.fmt "Token is {}" (r0)
+  ret r1

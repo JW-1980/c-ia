@@ -1,0 +1,21 @@
+# Valid: spawn + join with value moves
+# Expected: cia check passes
+
+#cap env
+#version V1
+
+F parallel_sum(a:i64, b:i64) -> i64
+@0
+  r0:i64 = spawn compute_half(a)
+  r1:i64 = spawn compute_half(b)
+  r2:i64 = join r0 r1
+  r3:i64 = add r2.0 r2.1
+  ret r3
+
+F compute_half(n:i64) -> i64
+#why "Compute n * (n+1) / 2"
+@0
+  r0:i64 = add n 1
+  r1:i64 = mul n r0
+  r2:i64 = div r1 2
+  ret r2

@@ -1,0 +1,10 @@
+# Broken: uppercase function name (reserved naming convention)
+# Expected: E|RESERVED_NAME|L1
+
+#cap env
+#version V1
+
+NET_handler() -> i64
+@0
+  r0:i64 = 1
+  ret r0

@@ -1,0 +1,19 @@
+# Broken: mock body calls effect opcode
+# Expected: E|MOCK_ESCAPE|L5|effect=net
+
+#cap net
+#version V1
+
+F fetch() -> i64 !net
+@0
+  r0:res<i64,str> = net.get "https://example.test"
+  r1:i64 = try r0 @err
+  ret r1
+@err(e:str)
+  ret 0
+
+T test_fetch
+#mock net.get = net.get "https://real.test"
+@0
+  r0:i64 = call fetch()
+  ret true

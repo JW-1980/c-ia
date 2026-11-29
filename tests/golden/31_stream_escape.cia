@@ -1,0 +1,10 @@
+# Broken: returning a stream (stream escape)
+# Expected: E|STREAM_ESCAPE|L4
+
+#cap fs
+#version V1
+
+F bad_return(path:str) -> stream<i64> !fs
+@0
+  r0:stream<i64> = fs.read_stream path
+  ret r0

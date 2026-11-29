@@ -12,11 +12,23 @@ This repository contains only design documents — no compiler, runtime, or `cia
 ## Repository layout
 
 ```
+Cargo.toml         ← Rust workspace (4 crates)
 README.md          ← this file
 LICENSE            ← MIT
-docs/FDD.md        ← Functional Design Document (canonical spec, ~1 000 lines)
-docs/cia-v5-spec.md← v5 source spec (archived; superseded by FDD.md)
-docs/cia-v2-spec.md← v2 source spec (archived; historical reference)
+crates/
+  cia-syntax/      ← lexer, LL(1) parser, typed AST (no deps)
+  cia-verify/      ← SSA, type, #cap checks (deps: cia-syntax)
+  cia-exec/        ← tree-walk interpreter + bytecode runner (deps: syntax, verify)
+  cia-cli/         ← `cia` binary: check, test, fuzz, patch, fmt, fix, oracle
+docs/
+  FDD.md           ← Functional Design Document (canonical spec, ~1 600 lines)
+  cia-v5-spec.md   ← archived source specs
+  cia-v2-spec.md
+tests/
+  golden/          ← 40 fixtures: 20 valid + 20 broken (acceptance tests)
+  golden.rs        ← harness (activates when compiler exists)
+  corpus.rs        ← benchmark corpus presence test
+benches/corpus/   ← 5 tasks × 3 languages (CIA / Rust / Python)
 ```
 
 ## Reading guide

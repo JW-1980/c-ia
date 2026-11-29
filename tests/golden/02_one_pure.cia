@@ -1,0 +1,7 @@
+# Valid: one pure function
+# Expected: cia check passes
+
+F answer() -> i64
+@0
+  r0:i64 = 42
+  ret r0

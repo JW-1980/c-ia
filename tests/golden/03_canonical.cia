@@ -1,0 +1,38 @@
+# Valid: canonical example (§16.4)
+# Expected: all T-blocks pass
+
+#cap net,fs,db,env
+#version V1
+#schema Item { id:i64, price:f64, country:str }
+
+F sum_discounted(auth:str, url:str, items:str) -> f64 !net,fs,db
+#why "Sum of item prices with VAT, gated before payout"
+@0
+  r0:res<i64,str> = net.get url
+  r1:i64 = try r0 @http_err
+  r2:res<str,str> = fs.read "rates.json"
+  r3:str = try r2 @fs_err
+  r4:res<[Item],str> = json.parse r3 #schema Item
+  r5:[Item] = try r4 @parse_err
+  r6:f64 = 0.0
+@loop(r6, r5)
+  r7:opt<Item> = arr.next r9
+  r8:bool = opt.is_some r7
+  br r8 @body @finish
+@body
+  r9:Item = opt.unwrap r7
+  r10:f64 = field.price r9
+  r11:str = field.country r9
+  r12:f64 = db.query "SELECT rate FROM vat WHERE country=$1" (r11)
+  r13:f64 = mul r10 r12
+  r6:f64 = add r6 r13
+  jmp @loop(r6, r9)
+@finish(r6)
+  ret r6
+@http_err(e:str)
+  emit NEXT
+  ret 0.0
+@fs_err(e:str)
+  trap "cannot read rates"
+@parse_err(e:str)
+  trap "invalid JSON"

@@ -1,0 +1,12 @@
+# Broken: net.get without #cap net
+# Expected: E|CAP_MISSING|L4|effect=net
+
+#version V1
+
+F fetch(url:str) -> str
+@0
+  r0:res<str,str> = net.get url
+  r1:str = try r0 @err
+  ret r1
+@err(e:str)
+  ret ""

@@ -1,0 +1,12 @@
+# Valid: ? sugar for try
+# Expected: cia check passes; ? parses identically to try
+
+#cap env
+#version V1
+
+F unwrap_or(x:res<i64,str>) -> i64
+@0
+  r0:i64 = ? x @fallback
+  ret r0
+@fallback(e:str)
+  ret 0

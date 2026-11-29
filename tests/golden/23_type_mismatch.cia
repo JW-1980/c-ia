@@ -1,0 +1,12 @@
+# Broken: add on str registers (type mismatch)
+# Expected: E|TYPE_MISMATCH|L4|expected=i64|got=str
+
+#cap env
+#version V1
+
+F bad_add(a:str, b:str) -> i64
+@0
+  r0:str = a
+  r1:str = b
+  r2:i64 = add r0 r1
+  ret r2

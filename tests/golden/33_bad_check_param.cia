@@ -1,0 +1,10 @@
+# Broken: CHECK_HTTP_STATUS with shell metacharacters
+# Expected: E|BAD_CHECK_PARAM|L3
+
+#cap net
+#version V1
+
+F check_url() -> bool
+@0
+  r0:bool = CHECK_HTTP_STATUS "url; rm -rf /"=200
+  ret r0

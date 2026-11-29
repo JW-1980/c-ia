@@ -1,0 +1,7 @@
+[package]
+name = "cia-syntax"
+version = "0.1.0"
+edition = "2021"
+description = "Lexer, LL(1) parser, and typed AST for the CIA language"
+
+[dependencies]

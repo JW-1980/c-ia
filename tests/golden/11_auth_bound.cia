@@ -1,0 +1,16 @@
+# Valid: auth<Admin> with parameterized SQL
+# Expected: cia check passes; auth type bound to query
+
+#cap db,env
+#version V1
+#schema User { id:i64, name:str, role:str }
+
+F admin_list_users(auth:auth<Admin>) -> [User] !db
+@0
+  r1:i64 = auth.user_id r0
+  r2:res<[User],str> = db.query "SELECT id, name, role FROM users WHERE role=$1 AND owner_id=$2" ("admin" r1)
+  r3:[User] = try r2 @db_err
+  ret r3
+@db_err(e:str)
+  emit NEXT
+  ret []
