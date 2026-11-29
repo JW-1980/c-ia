@@ -17,6 +17,48 @@ Sanity-check the harness itself:
 python3 tools/trial/run.py selftest      # arithmetic, shapes, aggregation
 ```
 
+## 1a. Or with an Anthropic API key
+
+The key never enters the chat and never enters the repository. Put it in a file
+and lock it down:
+
+```sh
+umask 077 && printf '%s' 'sk-ant-...' > ~/.anthropic_key
+chmod 600 ~/.anthropic_key
+```
+
+The harness reads, in order: `--key-file <path>`, then `ANTHROPIC_API_KEY` in
+the environment, then `~/.anthropic_key`. A file is the reliable route here,
+because each harness command runs in a fresh process and does not inherit an
+`export` from an earlier one.
+
+Check the request without spending anything:
+
+```sh
+python3 tools/trial/run.py run --task 06 --lang rust \
+  --model claude-sonnet-5.5 --api-model claude-sonnet-4-5 --runner anthropic --dry-run
+```
+
+Then run the real trial, with a spend cap:
+
+```sh
+python3 tools/trial/run.py run --task 06 --lang rust \
+  --model claude-sonnet-5.5 --api-model claude-sonnet-4-5 \
+  --runner anthropic --turns 3 --max-usd 2.00
+```
+
+Notes that matter for the numbers:
+
+* `--model` is the **pricing** row; `--api-model` is the **API id**. They differ
+  because vendors rename models faster than they change prices.
+* The stable part of the prompt (spec + language instruction) is sent with
+  `cache_control: ephemeral`, so turn 2 of the same task reports
+  `cache_read_input_tokens` rather than fresh input. Without that, the API would
+  bill every turn at full input rate and every comparison would be wrong.
+* `--max-usd` stops the session once that much has been spent, even if the task
+  has not passed. The row is still recorded, so a budget stop shows up as a
+  failed run rather than a silent gap.
+
 ## 2. Run a task
 
 ```sh

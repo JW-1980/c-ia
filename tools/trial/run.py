@@ -39,6 +39,8 @@ import tempfile
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / "benches" / "token-audit" / "benchmarks"
 TRIAL = ROOT / ".trial"
@@ -233,7 +235,28 @@ AGENT_CMD = os.environ.get(
 )
 
 
-def run_agent(prompt: str, timeout: int = 900) -> dict:
+def run_agent(prompt: str, args: argparse.Namespace) -> dict:
+    """Either the configured CLI agent or a direct Anthropic API call."""
+    if args.runner == "anthropic":
+        import anthropic  # tools/trial/anthropic.py
+
+        system = LANG_INSTRUCTIONS[args.lang]
+        if args.dry_run:
+            # A dry run needs no key: it prints exactly what would be sent.
+            req = anthropic.build_request(prompt, system, args.api_model)
+            req["system"] = f"<system block, {len(system)} chars, cache_control: ephemeral>"
+            req["messages"] = [{"role": "user", "content": prompt[:400] + " …"}]
+            print(json.dumps(req, indent=2))
+            raise SystemExit(0)
+        key = anthropic.read_key(args.key_file)
+        return anthropic.call(
+            prompt, system, args.api_model, key,
+            max_tokens=args.max_tokens, timeout=args.timeout,
+        )
+    return run_agent_cli(prompt, timeout=args.timeout)
+
+
+def run_agent_cli(prompt: str, timeout: int = 900) -> dict:
     with tempfile.TemporaryDirectory() as td:
         pf = Path(td) / "PROMPT_FILE"
         pf.write_text(prompt)
@@ -266,6 +289,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         recorded = payload if isinstance(payload, list) else [payload]
 
     total_turns = 0
+    spent_micros = 0
     verified = False
     last_code = ""
     last_diag = ""
@@ -281,7 +305,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             elapsed = float(blob.get("duration_ms", 0)) / 1000.0
         else:
             prompt = prompt_for_turn(prompt, history, last_code, last_diag)
-            blob = run_agent(prompt, timeout=args.timeout)
+            blob = run_agent(prompt, args)
             text = blob.get("result", "")
             elapsed = float(blob.get("duration_ms", 0)) / 1000.0
 
@@ -328,9 +352,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             f"=> ${micros/1_000_000:.4f} verified={verified}"
             + (f" ({note})" if note and not verified else "")
         )
+        spent_micros += micros
         if verified:
             break
         history.append(last_diag)
+        if args.max_usd and spent_micros / 1_000_000 >= args.max_usd:
+            print(f"stopping: spent ${spent_micros/1_000_000:.4f} of the "
+                  f"${args.max_usd:.2f} cap before the task passed")
+            break
 
     print(f"session: {args.task}/{args.lang} {args.model} turns={total_turns} verified={verified}")
     return 0
@@ -490,6 +519,17 @@ def main(argv: list[str]) -> int:
     r.add_argument("--lang", required=True, choices=sorted(LANG_EXT))
     r.add_argument("--model", default="claude-sonnet-5.5")
     r.add_argument("--usage-json", help="price a recorded agent JSON instead of running one")
+    r.add_argument("--runner", choices=["agent", "anthropic"], default="agent",
+                   help="agent = CLI command (subscription); anthropic = direct API call")
+    r.add_argument("--api-model", default=None,
+                   help="exact API model id (defaults to --model); pricing still uses --model")
+    r.add_argument("--key-file", default=None,
+                   help="path to a file holding the key (default: env, then ~/.anthropic_key)")
+    r.add_argument("--max-tokens", type=int, default=8000)
+    r.add_argument("--max-usd", type=float, default=5.0,
+                   help="stop the session once this much has been spent (default 5.0)")
+    r.add_argument("--dry-run", action="store_true",
+                   help="print the API request instead of sending it")
     r.add_argument("--turns", type=int, default=3,
                    help="max turns: run, verify, feed diagnostics back, retry (default 3)")
     r.add_argument("--timeout", type=int, default=900)
@@ -502,6 +542,8 @@ def main(argv: list[str]) -> int:
     st.set_defaults(func=lambda _a: cmd_selftest())
 
     args = p.parse_args(argv)
+    if getattr(args, "api_model", None) is None and hasattr(args, "model"):
+        args.api_model = args.model
     return args.func(args)
 
 
