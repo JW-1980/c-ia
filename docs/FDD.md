@@ -1046,3 +1046,298 @@ Measure `cia check`, `cia test --mutate`, `cia fuzz` on a 10 MB dossier. Replace
 ### 22.5 The One Question
 
 Everything above serves one question: *do LLMs write and patch flat-SSA CIA with fewer tokens and fewer retries than Rust or Python?* If the answer is no, the architecture is still useful — but the thesis needs rework before anything past Phase 3 is built.
+
+---
+
+## 23. Process & Privilege Architecture
+
+§7.3 states the *requirements* of the trust boundary. This section specifies *how to build it*. Every deployment must satisfy all three rows; partial enforcement is not safe.
+
+### 23.1 Threat Model
+
+The agent is a code-writing process running inside a sandbox. It can read its own dossier, write `.cia` source files, and invoke `cia check` / `cia test`. It **cannot**:
+
+* Forge a signed `RECEIPT` (no signing key).
+* Modify oracles or policy after human approval (no write access).
+* Mark a task `COMPLETE` (only the Orchestrator transitions this state).
+* Escape the write scope to alter the Supervisor's files or OS state.
+
+The Orchestrator and the signing key are the trust root. If an attacker controls the agent process, those two things must remain out of reach. Everything else is a consequence.
+
+### 23.2 Platform Enforcement Profiles
+
+| Platform | Isolation mechanism | Capability enforcement | Notes |
+| :--- | :--- | :--- | :--- |
+| **Linux (native)** | Separate OS user + separate home directory. Agent runs as UID `cia-agent`; Orchestrator as `cia-orc`. Agent's home is a mount namespace with `MS_RDONLY` bind-mounts for oracles and policy. | `seccomp` syscall filter (no `execve`, `ptrace`, `keyctl`, `bpf` from the agent); `Landlock` file-system access rules matching `#cap`; cgroup v2 `memory.max` and `pids.max`. | `seccomp` must be enabled before the agent process can exec `cia check`. The kernel enforces it; a `sed -i` into the policy file changes nothing because the agent's UID has no write permission on the bind-mount source. |
+| **Linux (container)** | Agent in a rootless container with a read-only volume for oracles (`-v oracles:/oracles:ro`) and policy (`-v policy:/policy:ro`). Orchestrator on the host. | Same `seccomp` + `Landlock` profile inside the container; host kernel enforces resource limits via cgroups. | Rootless is mandatory — a root-owned process inside the container can mount over a read-only bind. |
+| **macOS / iOS** | Separate App Sandbox entitlements. Agent: no `com.apple.security.files.user-selected.read-write` on oracles directory. Orchestrator: separate process group with broader entitlements. | `sandbox-exec` profile or App Sandbox; `#cap` enforced by the CIA runtime, not the OS — Apple has no equivalent to `seccomp` for third-party apps. | Weakest platform. OS enforcement is advisory; the runtime check is the hard gate. Receipts must be verified against an off-device Orchestrator for full assurance. |
+| **Windows** | AppContainer for the agent process; Orchestrator runs as the user. Agent's ACL on the oracles directory grants `GENERIC_READ` only. | AppContainer capability restrictions; Job Object memory and process limits. `#cap` enforced by runtime. | AppContainer isolates the filesystem by default; no extra mount step needed. |
+| **Wasm / WASI** | Component composed of two components: agent (with `wasi:io/stream` and `wasi:filesystem` preopen scoped to the dossier) and orchestrator (with `wasi:keyvalue` + signing). | WASI capability model; no ambient authority. The agent component cannot write to the orchestrator's KV store or call its signing function. | WASI 0.3 primitives (§26) map cleanly onto this. The trust boundary is a composition boundary — the two components cannot be fused at the Wasm level. |
+
+### 23.3 The Write Boundary
+
+The agent's *write boundary* is the set of paths it can create or modify. Receipts, oracles, and policy live outside it.
+
+```text
+/opt/cia/
+  agent/
+    scope/               # agent's write scope (cia patch writes here)
+      app.cia
+      app.cia.ledger
+    run/                 # ephemeral (temp files, sandbox scratch)
+  oracles/               # ro-bind-mount, owned by ciao-orc:oracles-group, mode 0440
+      oracles.cia
+      O#sec/
+  policy/                # ro-bind-mount, owned by ciao-orc:oracles-group, mode 0440
+      policy.toml
+  keys/                  # owned by ciao-orc, mode 0400, agent UID has no ACL entry
+      signing.key
+  bin/
+      ciao                # orchestrator binary (signs receipts, validates closure)
+      cia                 # agent binary (unsigned local receipts only)
+```
+
+**Rule**: if the agent can write the oracles directory, all `[OS]` guarantees in this document become `[POLICY]` — i.e., auditable after the fact, not prevented. The receipt format includes a `trust=OS` or `trust=POLICY` flag so downstream consumers are never fooled.
+
+### 23.4 The Closed Check Enum (verify_cmd replacement)
+
+`verify_cmd` was a shell string — RCE by design. The replacement is a closed enum of Handler-native checks that take typed parameters and never invoke a shell.
+
+| Check | Parameters | What it tests | Capability |
+| :--- | :--- | :--- | :--- |
+| `CHECK_FILE_EXISTS` | `PATH` | File exists inside the agent's read scope. | `fs` |
+| `CHECK_HTTP_STATUS` | `URL=STATUS` | HTTP GET returns the given status code. | `net` |
+| `CHECK_ENV_PRESENT` | `NAME` | Environment variable is set in the runtime. | `env` |
+| `CHECK_TCP_LISTEN` | `HOST:PORT` | TCP socket is accepting connections. | `net` |
+| `CHECK_SQLITE_ROW_COUNT` | `DB=TABLE>=N` | Table has at least N rows after a query. | `db` |
+| `CHECK_WASM_EXPORT` | `MODULE=FUNCTION` | Named Wasm export is callable and returns a type. | `wasm` |
+| `CHECK_SECRET_BOUND` | `NAME=DOMAIN` | Secret is bound to the given domain in policy. | `env` |
+
+No parameter is ever interpolated into a shell command. The Handler executes each check in-process and emits a typed `RESULT|check=...|pass=true|detail=...` tuple. Parameters that look like shell metacharacters are rejected at parse time with `E|BAD_CHECK_PARAM`.
+
+### 23.5 Scope Lock Enforcement
+
+* **CLI level**: `cia patch` refuses writes outside the scope lock (`E|SCOPE_VIOLATION`).
+* **OS level**: on Linux, `Landlock` rules restrict the agent's file descriptors to the `scope/` directory. On other platforms, the runtime enforces the same restriction in-process — but the OS does not prevent a compromised runtime from bypassing it.
+* **Receipt level**: every `RECEIPT` includes a `scope_hash` (SHA-256 of the scope directory listing at build time). If the scope changed between `cia check` and Orchestrator verification, the receipt is `SCOPE_MISMATCH`, not `PASS`.
+
+### 23.6 Receipt Hierarchy
+
+| Receipt kind | Who signs | Trust level | When issued |
+| :--- | :--- | :--- | :--- |
+| `LOCAL-UNSIGNED` | Local `cia` binary | None — advisory only | Every `cia test` run |
+| `RECEIPT` | Supervisor Orchestrator | Full — counts toward `COMPLETE` | After `oracle run` passes, `T`-blocks pass, closure hash matches |
+
+A `LOCAL-UNSIGNED` receipt is useful for iteration. A `RECEIPT` is what makes a milestone externally verifiable. Mixing them up is the failure mode this architecture exists to prevent.
+
+---
+
+## 24. Oracle File Format (O-files)
+
+The Technical Supervisor writes oracles. They are not code. They must be writeable by a human in under 15 minutes, auditable by reading them, and unambiguously verifiable by a machine.
+
+### 24.1 Shape
+
+An `oracles.cia` file is a plain-text table per function, with three sections per function:
+
+```text
+O sum_discounted
+#desc "Sum of item prices with VAT, gated before payout"
+#in  auth=verify_session("valid.jwt.token") url="https://fixture.example/items" items=[{price:20,country:"NL"},{price:80,country:"NL"}]
+#out 24
+#err "empty_token"
+#invariant sum >= 0
+```
+
+```text
+O add_tax
+#desc "a + a*b"
+#in  a=100 b=20
+#out 2100
+```
+
+**Fields:**
+
+| Field | Required | Meaning |
+| :--- | :--- | :--- |
+| `O <ident>` | Yes | Oracle name — must match a public `F` function's name. |
+| `#desc "..."` | Yes | Natural-language description. <=200 chars. Not interpreted by the verifier; used by the Orchestrator's diff reports. |
+| `#in` | Yes | One or more input rows. Each row is a typed argument list that the Orchestrator can deserialize and pass to the function. |
+| `#out` | No (if `#err` present) | Expected return value. Must match the function's declared return type. |
+| `#err` | No (if `#out` present) | Expected error string. Mutually exclusive with `#out` for that row. |
+| `#invariant "..."` | No | A pure assertion over the function's inputs and output, written as a CIA expression. The verifier evaluates it after each run. |
+
+### 24.2 Input Serialization
+
+`#in` rows use a literal syntax that mirrors CIA's expression grammar but with string-quoted top-level values:
+
+* Scalars (`i64`, `bool`, `str`): `a=100`, `flag=true`, `name="NL"`
+* Arrays: `[1, 2, 3]`, `["a", "b"]`
+* Schema records: `[{price:20,country:"NL"}]`
+* `auth<Role>`: `auth=verify_session("token-string")`
+* `secret<T>`: never appears in `#in` — secrets are injected by the runtime from the Supervisor's vault, not supplied by the oracle.
+
+The Orchestrator parses `#in` rows at verification time, not at parse time. This means adding a row never changes the dossier's hash.
+
+### 24.3 Oracle Invariants
+
+`#invariant` is the Supervisor's way of saying "I don't care what the exact number is, but it must satisfy this relation." Examples:
+
+```text
+#invariant sum >= 0 && sum <= a * 1000
+#invariant contains(items, {country:"NL"}) || err != ""
+#invariant len(response) > 0
+```
+
+Invariants are pure expressions over the function's inputs (in scope as named variables) and its output (`out`, `err`). They may not call functions, allocate, or reference secrets. The verifier evaluates them in a sandboxed expression evaluator after each `#out` or `#err` row. A failed invariant emits `E|INVARIANT|Lnn|expr=...|got=...`.
+
+### 24.4 Oracle Capability Ceiling
+
+An oracle file declares its own `#cap` ceiling. The Orchestrator runs oracles inside a runtime whose capabilities do not exceed this ceiling. If the dossier requests `#cap net,fs,db` but the oracle file says `#cap net`, the `fs` and `db` paths are exercised against mocks only — they cannot affect oracle results.
+
+```text
+#cap net,env
+```
+
+This is the Supervisor's statement: "I approve this dossier to touch the network and environment variables, and nothing else, during acceptance." The runtime enforces it regardless of what the dossier requests.
+
+### 24.5 Oracle File Integrity
+
+* Oracle files are append-only. The Orchestrator never overwrites; it writes new versions with a content hash suffix (`oracles.cia.v3a7f2`).
+* The dossier's `oracles_hash` field (§3.1) must match the current oracle file hash. Mismatch -> `E|ORACLE_HASH_MISMATCH`.
+* Draft oracles (written by the Architect, not approved by a human) live in `drafts/oracles.cia` inside the agent's scope. They never count toward `COMPLETE` and never appear in a `RECEIPT`.
+
+---
+
+## 25. Patching Semantics and Register Allocation
+
+### 25.1 Register Allocation
+
+Registers are immutable handles with gaps allowed. The register file is a map, not a dense array.
+
+* **Gaps are legal.** `r0`, `r14`, `r209` can coexist in the same function. The parser assigns a register when the instruction is written; it does not compact.
+* **Renumbering is forbidden** `[ENFORCED]`. Inserting one instruction must not cascade into renumbering every register after it. This is the rule that makes prompt-cache-friendly patching possible.
+* **Block parameters consume a register number.** `@loop(r8:i64, r9:i64)` declares that `r8` and `r9` are live on entry. The parser assigns block-param registers from the function's register map; the writer must not reuse them as assignment targets within the block.
+* **Register reuse across blocks.** A register assigned in one block may be assigned in another if their live ranges do not overlap. The verifier's liveness pass checks this.
+
+**Why gaps matter for caching.** LLM prompt caches key on byte-prefix. If inserting one instruction at line 45 renumbers `r3` -> `r4` across 200 lines, every cached completion from line 45 onward is cold. Gaps absorb insertions: a new instruction at line 45 takes `r11` (unused), and nothing after it changes.
+
+### 25.2 Patch Syntax
+
+Patches are append-only. The `cia patch` tool emits them in this format:
+
+```text
+@fn:verify_session
++45  r6:str = try r1 @deny
+~52  r8:i64 = lt r7 r9          # renumbered from r11 because r11 was used at +45
+```
+
+| Prefix | Meaning | Line reference |
+| :--- | :--- | :--- |
+| `+N` | Insert instruction at line N within the named function's block. | `+45` |
+| `-N` | Delete line N. | `-52` |
+| `~N` | Modify line N (the instruction is replaced; the line number stays). | `~12` |
+
+Lines are addressed by `@fn:line`, where `fn` is the function name. Block-level addressing uses `@fn:@label`. Within a block, lines are numbered from 0 in source order.
+
+**Compaction trigger.** Gaps are never auto-compacted. Compaction is explicit: `cia fmt --compact` renumbers registers sequentially and rewrites all line references in mocks, `br`/`jmp` targets, and the patch log. This produces a cold-cache event and must be a deliberate choice.
+
+### 25.3 Patch Application Rules
+
+1. Patches apply in order. A `+N` that targets a line that now exists after a previous `+N` in the same patch is an error (`E|PATCH_COLLISION`).
+2. Deleting a line that is a `br`/`jmp`/`ret` target without updating the caller is an error (`E|DANGLING_LABEL`).
+3. A `~N` that changes a register must update all references to that register within the function. `cia patch` does this mechanically; hand-written patches that violate SSA are rejected by the verifier.
+4. The patch log (`.cia.patch`) is append-only. Each entry is a hash of the previous entry plus the new patch. The Orchestrator verifies the chain before signing a `RECEIPT`.
+
+### 25.4 Immutability
+
+Registers are single-assignment in the IR. The source file is text, so a writer *can* write:
+
+```text
+r3:i64 = add r0 r1
+r3:i64 = mul r2 r5
+```
+
+But the parser rejects this with `E|SSA_VIOLATION|Lnn|reg=r3`. The patch tool enforces the same rule: a `~N` that reassigns an existing register is rejected unless the previous assignment was in a line that is also being deleted in the same patch.
+
+---
+
+## 26. Async I/O, Streaming and WASI 0.3 Alignment
+
+### 26.1 The Problem
+
+CIA models I/O as request/response: `net.get` returns a `res<tainted<str>,str>`, `fs.read` returns the whole file. This works for small payloads. It breaks for:
+
+* Streaming 5 GB through a 64 MB arena.
+* Chunked HTTP upload with progress events.
+* SSE/streaming LLM output (`llm.call` returning tokens as they arrive).
+* A TCP listener that holds a connection open indefinitely.
+
+None of these fit the current model without either unbounded allocation or rewriting the entire I/O surface.
+
+### 26.2 WASI 0.3 as the Target ABI
+
+WASI 0.3.0 (June 2026) moved `stream`, `future`, and async function primitives into the WebAssembly Component Model. WASI 0.3.1 (August 2026) added a native `map` type. CIA's existing types map onto these primitives directly:
+
+| CIA type | WASI 0.3 primitive | Notes |
+| :--- | :--- | :--- |
+| `task<T>` | `future<T>` | One-shot; `join` is `future.await`. |
+| `stream<T>` | `input-stream` / `output-stream` | Pull-based; chunks are bounded by `chunk_size`. |
+| `res<T,E>` | `result<T,E>` | WASI's `result` type; `try`/`need` map directly. |
+| `map<K,V>` | WASI 0.3.1 `map` | Ordered, deterministic — matches CIA's guarantee. |
+
+**Why this matters.** If CIA's Tier-1 `#ext wasm` backend targets WASI 0.3 component types, the async and streaming surface is *inherited*, not invented. The host runtime (Wasmtime, WasmEdge) provides the pollable I/O; CIA provides the type discipline. This is the correct layering.
+
+### 26.3 Stream Types and Lifetime Rules
+
+```text
+stream<T>     <- pull-based sequence of T; created by fs.read_stream, net.get_stream
+chunk<T>      <- one chunk: value + done flag; size bounded by chunk_size
+future<T>     <- one-shot async result; created by spawn, llm.call_stream
+```
+
+**Arena + stream lifetime interaction.** A stream holds no data in the arena. Each `chunk` read pulls into a fresh, bounded buffer that is consumed or moved within the same block. The arena's O(1) free-on-ret property is preserved because no stream-allocated data survives past the `ret` that reads it.
+
+**Rule**: a `stream<T>` handle is valid for the lifetime of the function that created it. It cannot be returned or stored in a schema — the verifier rejects `ret stream<i64>` with `E|STREAM_ESCAPE`. Long-lived streams must be consumed in a `loop` block that reads chunks until `done`, processes each, and exits.
+
+```text
+F stream_sum(path:str) -> i64 !fs
+@0
+  r0:stream<i64> = fs.read_stream(path)
+  r1:i64 = 0
+@loop(r1, r0)
+  r2:chunk<i64> = stream.next r9
+  r3:bool = chunk.done r2
+  br r3 @finish(r1) @body
+@body
+  r1:i64 = add r1 (chunk.value r2)
+  jmp @loop(r1, r9)
+@finish(r1)
+  ret r1
+```
+
+### 26.4 Async Opcodes
+
+| Opcode | Signature | Semantics |
+| :--- | :--- | :--- |
+| `spawn fn(args)` | callee's effects | Returns `task<T>`; function runs concurrently in isolated arena. |
+| `join t0 t1` | callee's effects | Blocks until both futures resolve; yields `(T, U)`. |
+| `stream.next s` | none | Pull one `chunk<T>` from a `stream<T>`. Returns `chunk<T>`. |
+| `chunk.value c` | none | Extract the value from a completed chunk. |
+| `chunk.done c` | none | `true` if this is the final chunk. |
+| `llm.call_stream "prompt" schema` | `llm` / `!llm` | Returns `stream<T>`; tokens arrive as chunks. |
+
+`spawn`/`join` are already in the opcode table (§16.2). `stream.*` and `chunk.*` are new additions for v0.2 — the grammar and type system already support them; only the runtime bindings are missing.
+
+### 26.5 Backend Alignment
+
+| Backend | Async / streaming strategy | Status |
+| :--- | :--- | :--- |
+| **Wasm (Tier 1)** | Map `task<T>` -> WASI `future`, `stream<T>` -> WASI `input-stream`/`output-stream`. Host provides pollable I/O. | Target for v0.1 MVP runtime. |
+| **Native (Tier 2)** | libuv or io_uring event loop; `stream` backed by bounded ring buffer. | v0.2+. |
+| **FFI / IPC (Tier 3)** | Caller-managed buffers; CIA sees fixed-size `bytes` chunks. | Deferred. |
+| **GCD-integrated** | Async opcodes produce stream tokens in the grammar; the constrained sampler yields one opcode per poll cycle. | v0.2+; GCD spec is §15.3. |
+
+**What this does not require.** A bespoke async runtime, green threads, or coroutine transform. WASI 0.3 supplies the primitives; CIA supplies the types and the verifier ensures lifetimes. The runtime's job is wiring, not invention.
+
+
