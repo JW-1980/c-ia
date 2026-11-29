@@ -1,43 +1,45 @@
 # CIA — Benchmark Corpus: T3 Retry state machine
 # Task: Fetch with exponential backoff, max 5 retries, emit NEXT on success or ASK on failure.
-# Effects: net.get, emit, ask, loop
+# Effects: net.get, emit, ask, loop-carried SSA
+#
+# attempt counts 1..5; backoff_ms doubles each failure (1000,2000,4000,8000,16000).
+# Result is res<RetryResult,str>: Ok on HTTP 200, Err("max_retries_exceeded") after 5.
 
-#version V1
-#cap net,env
-#schema RetryResult { attempts:i64, status:i64, error:str }
+#cap net("example.test"),env,sup
+#schema RetryResult {
+  attempts:i64
+  status:i64
+  error:str
+}
 
-F fetch_with_retry(url:str) -> RetryResult !net,env
-#why "Exponential backoff: 1s, 2s, 4s, 8s, 16s; max 5 attempts"
+#why "GET with exponential backoff; ASK the supervisor if all 5 attempts fail"
+F fetch_with_retry(url:str) -> res<RetryResult,str> !net,env,sup
 @0
-  r0:i64 = 1
-  r1:i64 = 5
-  r2:i64 = 1000
-  r3:i64 = 0
-@retry_loop(r0, r1, r2, r3)
-  r4:res<i64,str> = net.get url
-  r5:i64 = try r4 @http_err
-  r6:i64 = 200
-  r7:bool = eq r5 r6
-  br r7 @success @backoff
-@success
-  r8:RetryResult = {attempts:r0, status:r5, error:""}
-  emit NEXT
-  ret r8
-@backoff
-  r9:i64 = add r3 1
-  r10:bool = ge r9 r1
-  br r10 @give_up @wait
-@wait
-  r11:i64 = mul r2 r2
-  sys.sleep r11
-  r12:i64 = add r0 1
-  r0:i64 = add r0 1
-  loop @retry_loop(r0, r1, r11, r9)
-@give_up
-  r8:RetryResult = {attempts:r9, status:0, error:"max_retries_exceeded"}
-  emit ASK
-  ret r8
-@http_err(e:str)
-  r10:i64 = add r3 1
-  r11:bool = ge r10 r1
-  br r11 @give_up @wait
+  jmp @attempt(1, 1000)
+@attempt(n:i64, ms:i64)
+  r0:res<tainted<str>,str> = net.get url
+  r1:tainted<str> = try r0 @transport_err(n, ms)
+  r2:i64 = len r1
+  r3:bool = gt r2 0
+  br r3 @ok(n) @retry(n, ms)
+@ok(n:i64)
+  r4:RetryResult = {attempts:n, status:200, error:""}
+  r5:res<RetryResult,str> = ok r4
+  _:unit = emit "NEXT" r5
+  ret r5
+@retry(n:i64, ms:i64)
+  r6:i64 = add n 1
+  r7:bool = gt n 5
+  br r7 @give_up(n) @sleep(r6, ms)
+@sleep(next:i64, ms:i64)
+  r8:i64 = mul ms 2
+  jmp @attempt(next, r8)
+@give_up(n:i64)
+  r9:RetryResult = {attempts:n, status:0, error:"max_retries_exceeded"}
+  r10:str = ask "All 5 attempts failed. Retry?" ["retry" "abort"]
+  r11:res<RetryResult,str> = err "max_retries_exceeded"
+  _:unit = emit "ASK" r9
+  ret r11
+@transport_err(n:i64, ms:i64)
+  r12:i64 = add n 1
+  jmp @attempt(r12, ms)

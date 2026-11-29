@@ -40,6 +40,15 @@ Its thesis is **Enforcement over Prose**: wherever a rule can be checked mechani
 | 20 | CLI Reference | Every command |
 | 21 | Design Reconciliation | How v1/v2/v5 and the review were merged |
 | 22 | Validation Plan | Tokenizer benchmark; weak-model study; what must be proven first |
+| 23 | Process & Privilege Architecture | How to build the trust boundary on each platform |
+| 24 | Oracle File Format | O-files: `#in` / `#out` / `#err` / `#invariant` |
+| 25 | Patching Semantics | Gap-allowed registers; append-only patch wire format |
+| 26 | Async I/O & WASI 0.3 | `stream<T>` / `chunk<T>` / `future<T>` lifetime rules |
+| 27 | MVP Compiler Blueprint | 4-crate Rust structure; 40 golden fixtures; build order |
+| 28 | Semantic Edge-Case Table | Traps vs. errors; overflow; NaN; UTF-8; exhaustion tuples |
+| 29 | Tokenizer Benchmark Protocol | 5-task corpus; 4-tokenizer matrix; agent trial |
+| 30 | Parked for Post-MVP | Good ideas that must not block the thesis test |
+| 31 | Opcode-Frequency Audit | Measured: opcodes are 11.4% of source; abbreviating is not worth it |
 
 ---
 
@@ -1189,7 +1198,7 @@ The Orchestrator parses `#in` rows at verification time, not at parse time. This
 #invariant len(response) > 0
 ```
 
-Invariants are pure expressions over the function's inputs (in scope as named variables) and its output (`out`, `err`). They may not call functions, allocate, or reference secrets. The verifier evaluates them in a sandboxed expression evaluator after each `#out` or `#err` row. A failed invariant emits `E|INVARIANT|Lnn|expr=...|got=...`.
+Invariants are pure expressions over the function's inputs (in scope as named variables) and its output (`out`, `err`). They may not call functions, allocate, or reference secrets. The verifier evaluates them in a sandboxed expression evaluator after each `#out` or `#err` row. A failed invariant emits `E|Lnn|Cnn|INVARIANT|expr=...|got=...`.
 
 ### 24.4 Oracle Capability Ceiling
 
@@ -1258,7 +1267,7 @@ r3:i64 = add r0 r1
 r3:i64 = mul r2 r5
 ```
 
-But the parser rejects this with `E|SSA_VIOLATION|Lnn|reg=r3`. The patch tool enforces the same rule: a `~N` that reassigns an existing register is rejected unless the previous assignment was in a line that is also being deleted in the same patch.
+But the parser rejects this with `E|Lnn|Cnn|SSA_VIOLATION|reg=r3`. The patch tool enforces the same rule: a `~N` that reassigns an existing register is rejected unless the previous assignment was in a line that is also being deleted in the same patch.
 
 ---
 
@@ -1379,9 +1388,9 @@ cia-cli          <- command-line interface, test harness, patch tool
 
 | Pass | What it checks | Output |
 | :--- | :--- | :--- |
-| SSA | Each register is assigned exactly once. Block-param registers are declared by the label, not by assignment. | `E|SSA_VIOLATION|Lnn|reg=r3` |
-| Type | Every opcode's operands match its signature. try/need target labels are defined. ret type matches function return. | `E|TYPE_MISMATCH|Lnn|expected=i64|got=str` |
-| #cap | Every effect opcode's effect is in the file's #cap. Every declared !effect is live at some ret. Mock targets are inside T-blocks only. | `E|CAP_MISSING|Lnn|effect=net` |
+| SSA | Each register is assigned exactly once. Block-param registers are declared by the label, not by assignment. | `E|Lnn|Cnn|SSA_VIOLATION|reg=r3` |
+| Type | Every opcode's operands match its signature. try/need target labels are defined. ret type matches function return. | `E|Lnn|Cnn|TYPE_MISMATCH|expected=i64|got=str` |
+| #cap | Every effect opcode's effect is in the file's #cap. Every declared !effect is live at some ret. Mock targets are inside T-blocks only. | `E|Lnn|Cnn|CAP_MISSING|effect=net` |
 
 **Dependency:** cia-syntax.
 
@@ -1465,7 +1474,7 @@ The FDD describes CIA's behavior in most cases. This table fills the gaps — th
 
 | Case | Behavior | Rationale |
 | :--- | :--- | :--- |
-| i64 overflow (add, sub, mul) | **Trap.** E|ARITH_OVERFLOW|Lnn\|op=add\|a=MAX\|b=1. The instruction does not wrap, saturate, or return res<i64,str>. The agent must check bounds explicitly (compare, br). | Traps are unambiguous. Wrapping silently produces wrong answers that are hard to debug. res<i64,str> on every arithmetic op would bloat every calculation with try/need. |
+| i64 overflow (add, sub, mul) | **Trap.** E|Lnn|C01|ARITH_OVERFLOW\|op=add\|a=MAX\|b=1. The instruction does not wrap, saturate, or return res<i64,str>. The agent must check bounds explicitly (compare, br). | Traps are unambiguous. Wrapping silently produces wrong answers that are hard to debug. res<i64,str> on every arithmetic op would bloat every calculation with try/need. |
 | i64 division by zero | **Error return.** div and mod return res<i64,str>; zero division yields Err("div_zero"). | Division by zero is a recoverable condition. Trapping would require try on every division. |
 | f64 NaN in eq/ne | eq NaN NaN -> **true**. ne NaN NaN -> **false**. NaN in lt/le/gt/ge -> **false**. | IEEE-754 total ordering for eq/ne; unordered for comparisons. Consistent across all backends. |
 | f64 -0.0 in eq/ne | -0.0 == 0.0 -> **true**. -0.0 != 0.0 -> **false**. | IEEE-754 requires this. |
@@ -1475,7 +1484,7 @@ The FDD describes CIA's behavior in most cases. This table fills the gaps — th
 
 | Case | Behavior | Rationale |
 | :--- | :--- | :--- |
-| str encoding | **UTF-8.** Every str value is valid UTF-8. The verifier rejects a string literal containing invalid UTF-8 bytes at parse time (E|BAD_UTF8|Lnn). fs.read returns res<tainted<str>,str> — the Err case covers invalid UTF-8 in file contents. | CIA has no raw-string type. If you want bytes, use bytes. |
+| str encoding | **UTF-8.** Every str value is valid UTF-8. The verifier rejects a string literal containing invalid UTF-8 bytes at parse time (E|Lnn|Cnn|BAD_UTF8). fs.read returns res<tainted<str>,str> — the Err case covers invalid UTF-8 in file contents. | CIA has no raw-string type. If you want bytes, use bytes. |
 | len on str | **UTF-8 scalar value count** (grapheme cluster count is deferred to v0.2). len "cafe" -> 4. | UTF-8 scalar values are what the lexer tokenizes on. |
 | len on bytes | **Raw byte count.** len [0xFF, 0x00] -> 2. | bytes is opaque. |
 | str slicing | **Byte-indexed, validated.** str.slice(r0, 1, 3) returns bytes 1-2; if the range splits a multi-byte codepoint, it returns Err("str_slice_split_utf8") as res<str,str>. | Byte indexing is O(1). Validation prevents mojibake. |
@@ -1493,11 +1502,11 @@ The FDD describes CIA's behavior in most cases. This table fills the gaps — th
 
 | Case | Behavior | Tuple emitted |
 | :--- | :--- | :--- |
-| --max-ops trips | Execution halts. Current instruction is not completed. | FAIL|ops=15000|limit=10000|at=Lnn |
-| --max-mem trips | Arena allocation halts. Current function returns Err("mem_limit") as res<T,str>. | E|MEM_LIMIT|at=Lnn\|used=64MiB\|limit=64MiB |
-| --max-tokens trips (LLM call) | llm.call returns Err("token_limit"). No partial output. | E|TOKEN_LIMIT|at=Lnn\|used=8000\|limit=5000 |
-| Stack depth (recursive call) | call depth limit enforced at entry. If exceeded, return Err("call_depth"). | E|CALL_DEPTH|at=Lnn\|depth=256\|limit=128 |
-| Open file descriptors | Runtime tracks open FDs per arena. If the OS limit is reached, fs.open returns Err("fd_limit"). | E|FD_LIMIT|at=Lnn |
+| --max-ops trips | Execution halts. Current instruction is not completed. | FAIL|Lnn|C01|LIMIT_OPS|ops=15000\|limit=10000 |
+| --max-mem trips | Arena allocation halts. Current function returns Err("mem_limit") as res<T,str>. | E|Lnn|C01|MEM_LIMIT\|used=64MiB\|limit=64MiB |
+| --max-tokens trips (LLM call) | llm.call returns Err("token_limit"). No partial output. | E|Lnn|C01|TOKEN_LIMIT\|used=8000\|limit=5000 |
+| Stack depth (recursive call) | call depth limit enforced at entry. If exceeded, return Err("call_depth"). | E|Lnn|C01|CALL_DEPTH\|depth=256\|limit=128 |
+| Open file descriptors | Runtime tracks open FDs per arena. If the OS limit is reached, fs.open returns Err("fd_limit"). | E|Lnn|C01|FD_LIMIT |
 
 **Why these are errors, not traps.** Resource exhaustion is recoverable: the agent can catch the error, log it, retry with smaller inputs, or escalate to ASK. Trapping is for logic bugs (overflow, SSA violation, type mismatch) that the agent must fix before re-running.
 
@@ -1580,5 +1589,89 @@ Results go into a BENCHMARKS.md file. Format: per-construct cost table, full-pro
 **Failure criteria.** If CIA does not achieve at least one of: (a) lower total tokens than Rust on >=3/5 tasks, (b) lower retries than Rust on >=3/5 tasks, or (c) higher pass@1 than Rust — then the primary thesis is not supported by the data, and the architecture should be reframed as a verification layer for existing languages rather than a language for agents.
 
 
+---
+
+## 30. Parked for Post-MVP
+
+Everything in this section is a genuine multiplier and none of it should be built before the benchmark in §29 has been run. The reason is simple: each item makes CIA *better* once the core thesis holds, and each is a way to avoid finding out whether it holds. They are parked here so they are not forgotten and not started early.
+
+### 30.1 Grammar-Constrained Decoding (GCD)
+
+**What it is.** A sampler-level mask that forbids any token violating the §16.1 line grammar, so the model can only emit parseable CIA.
+
+**Where it works.** Self-hosted open-weight models via `llguidance`, XGrammar, or llama.cpp GBNF, exposed through vLLM and SGLang. A growing subset of hosted APIs also supports CFG masks. It guarantees zero *parse* errors and nothing more: single-assignment, type agreement, label arity, and `auth<Role>` provenance are context-sensitive and still fail at `cia check` (§15.3).
+
+**Why it is parked.** It is a model-layer optimisation. It cannot tell you whether LLMs write *better* CIA than Rust; it only removes one error class on one class of model. Measure the thesis first.
+
+**The security note that changes its priority.** June 2026 research demonstrated that GCD can bypass a model's refusal alignment: by constraining the grammar, an attacker can steer a model into emitting harmful code it would otherwise decline to write. For CIA this cuts both ways. It means GCD is *not* a safety mechanism and must never be treated as one. It also means the out-of-band capability sandbox (§7, §23) is more critical than before: if the sampler can be made to emit anything grammatical, the only thing standing between that output and real harm is `#cap` ∩ policy, the OS boundary, and human oracles. **Revisit when:** Phase 8, after the weak-model study shows whether syntax errors are actually a meaningful share of retries.
+
+### 30.2 Verified Function Vault
+
+**What it is.** A content-addressed store of pure `F`-blocks that have earned a `RECEIPT`. `cia query --vault` matches a needed signature and injects a `#verified` stub instead of asking the model to rewrite the function (§14).
+
+**Why it is parked.** It saves tokens only once there is a corpus of verified functions to draw from, which requires a working verifier and a body of real CIA code. Build the compiler first; the Vault is empty until then.
+
+### 30.3 Mutation Quarantine
+
+**What it is.** The `EQUIVALENT` classification and the `#why "equiv_mutant ..."` annotation that lets a human review and accept a surviving mutant instead of demanding 100% kill (§8.2).
+
+**Why it is parked.** The *threshold* gate is in MVP scope (§27.3, `cia test --mutate`). The *quarantine workflow* — a reviewable list, a sign-off step, ledger integration — is UX on top of a mechanism that has to exist first.
+
+### 30.4 UI Projections
+
+**What it is.** The `ui.*` opcodes and `cia preview` that render a dossier's interface live (§5).
+
+**Why it is parked.** Whether `ui.*` belongs in v0.1 at all is an open design item (§18.3). It is a large surface with no bearing on the thesis.
+
+### 30.5 AI-Gateway Cost Routing
+
+**What it is.** A per-project gateway in front of the model layer that enforces `--max-tokens` budgets in USD, routes each task to the cheapest model tier that can handle it (Architect vs. Assembler, §15.1), and records spend per function in `.cia.ledger`.
+
+**Why it is parked.** It is the natural home for the Architect/Assembler split and the Function Vault ranking signal, and it is where CIA's token economics turn into an invoice. But it is infrastructure, not evidence. Pair it with the Vault and Mutation Quarantine as the v0.2+ package once §29 has numbers.
+
+### 30.6 Why "Parked" Is Not "Dropped"
+
+Each of these was proposed for a reason. The discipline this section enforces is sequencing, not scope reduction: nothing here blocks the one experiment the whole design rests on. If §29 shows CIA beats Rust on tokens or retries, every item above becomes cheaper to justify. If it does not, none of them would have saved the thesis.
 
 
+---
+
+## 31. Opcode-Frequency Audit (measured)
+
+Every design in this document prefers short opcodes. Before spending design effort on abbreviating them, the corpus in this repository was measured: 45 `.cia` files (40 golden fixtures + 5 benchmark tasks), 685 non-comment lines, 12,391 non-comment source characters.
+
+### 31.1 Where the characters actually are
+
+| Category | Characters | Share |
+| :--- | :--- | :--- |
+| Opcode spellings | 1,418 | 11.4% |
+| Type annotations (`:T`) | ~2,402 | 19.4% |
+| String literals | ~1,231 | 9.9% |
+| Register references (`rN`) | ~950 | 7.7% |
+| Indentation | 780 | 6.3% |
+| Punctuation, names, arguments | remainder | 45.3% |
+
+**Opcodes are 11.4% of the source.** Abbreviating every dotted opcode to two letters saves roughly 393 characters across all 45 files — about 3% of the corpus. The single most frequent opcode is `ret` (88 occurrences, 264 characters), and it is already three characters long. There is nothing left to win there.
+
+### 31.2 Top opcode frequencies
+
+| Opcode | Count | Chars | Opcode | Count | Chars |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `ret` | 88 | 264 | `json.parse` | 6 | 60 |
+| `try` | 32 | 96 | `arr.get` | 6 | 42 |
+| `add` | 19 | 57 | `field` | 6 | 30 |
+| `err` | 19 | 57 | `sys.secret` | 5 | 50 |
+| `jmp` | 18 | 54 | `assert.eq` | 5 | 45 |
+| `br` | 18 | 36 | `db.exec` | 5 | 35 |
+| `net.get` | 11 | 77 | `validate` | 8 | 64 |
+| `call` | 9 | 36 | `need` | 7 | 28 |
+
+### 31.3 Conclusion — optimise types, not opcodes
+
+Three findings, in order of leverage:
+
+1. **Do not abbreviate opcodes.** The saving is ~3% of source and it costs readability for the patching agent, plus a vocabulary mismatch with the LLVM-IR prior that §15.4 relies on. Keep `json.parse`, not `jp`.
+2. **Type annotations are the largest single reducible category** (~19%). But CIA requires an explicit type on every assignment for exactly the reason §3 makes clear: it removes inference errors. The defensible reduction is not dropping them, it is keeping them short — which the type vocabulary already does (`i64`, `str`, `res<str,str>`). Revisit only if the tokenizer audit (§22.1) shows `:res<tainted<str>,str>` splitting badly; if it does, the fix is a type alias (`tstr = tainted<str>`), not inference.
+3. **Indentation (6.3%) is already cosmetic.** CIA has no indentation semantics. The two-space indent in examples exists only so humans can read the spec; a writer agent could emit zero-indent output and save those 780 characters immediately. That is a `cia fmt` flag, not a language change.
+
+**Status.** This is the first measured number in the document. It is derived from the repository's own corpus, not from the §29 benchmark, which is the real test. It should be re-run after the corpus grows, and the char-based figures should be replaced with token counts once the four tokenizers have been run.

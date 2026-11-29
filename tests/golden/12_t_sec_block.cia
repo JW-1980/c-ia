@@ -1,22 +1,19 @@
-# Valid: T#sec block with !net and mock target
-# Expected: cia check passes; mock bound to a register
+# Expected: cia check passes
+# T#sec is a security self-test. Still a self-test, never an oracle.
 
-#cap net
-#version V1
+#cap net("example.test")
 
-F fetch_status(url:str) -> i64 !net
+F fetch_status(url:str) -> res<i64,str> !net
 @0
   r0:res<i64,str> = net.get url
-  r1:i64 = try r0 @err
-  ret r1
-@err(e:str)
-  emit NEXT
-  ret -1
+  ret r0
 
-T#sec test_fetch
-#mock net.get = res.ok(200)
+T test_fetch #sec
+#mock net.get "https://example.test" -> 200
 @0
-  r0:i64 = call fetch_status("https://example.test")
-  r1:i64 = 200
-  assert.eq r0 r1
-  ret true
+  r0:res<i64,str> = call fetch_status("https://example.test")
+  r1:i64 = try r0 @err
+  _:unit = assert.eq r1 200
+  ret unit
+@err(e:str)
+  trap "unexpected_err"

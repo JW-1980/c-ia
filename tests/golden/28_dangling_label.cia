@@ -1,11 +1,8 @@
-# Broken: jump to nonexistent label
-# Expected: E|DANGLING_LABEL|L4
+# Expected: E|L08|C07|DANGLING_LABEL|label=missing
+# jmp to a label that does not exist.
 
 #cap env
-#version V1
 
 F bad_jump() -> i64
 @0
   jmp @missing
-  r0:i64 = 1
-  ret r0

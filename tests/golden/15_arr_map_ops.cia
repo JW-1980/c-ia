@@ -1,26 +1,24 @@
-# Valid: arr and map operations
 # Expected: cia check passes
+# arr.get returns opt<T>; need handles absence.
 
-#cap env
-#version V1
-
-F group_counts(items:[str]) -> map<str,i64>
+F group_count(items:arr<str>) -> i64
 @0
-  r0:map<str,i64> = map.new
-@loop(r0)
-  r1:opt<str> = arr.next r9
-  r2:bool = opt.is_none r1
-  br r2 @done @count
-@count
-  r3:str = opt.unwrap r1
-  r4:opt<i64> = map.get r0 r3
-  r5:i64 = need r4 @zero
-  r6:i64 = add r5 1
-  r7:() = map.set r0 r3 r6
-  jmp @loop(r0)
-@zero
-  r6:i64 = 1
-  r7:() = map.set r0 r3 r6
-  jmp @loop(r0)
+  jmp @loop(0, 0)
+@loop(acc:i64, i:i64)
+  r0:i64 = len items
+  r1:bool = ge i r0
+  br r1 @done @body
+@body
+  r2:opt<str> = arr.get items i
+  r3:str = need r2 @done
+  r4:bool = eq r3 "x"
+  r5:i64 = add acc 1
+  r6:i64 = add i 1
+  br r4 @bump @skip(r5)
+@bump
+  jmp @loop(r5, r6)
+@skip(next:i64)
+  r7:i64 = add i 1
+  jmp @loop(next, r7)
 @done
-  ret r0
+  ret acc

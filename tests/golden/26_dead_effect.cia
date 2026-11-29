@@ -1,8 +1,7 @@
-# Broken: declared !net but no effect opcode used
-# Expected: E|DEAD_EFFECT|L3
+# Expected: E|L06|C01|DEAD_EFFECT|effect=net
+# Declared !net but no effect opcode is used.
 
 #cap net
-#version V1
 
 F noop() -> i64 !net
 @0

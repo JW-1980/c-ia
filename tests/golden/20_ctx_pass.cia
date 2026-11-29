@@ -1,20 +1,17 @@
-# Valid: ctx type for sub-agent invocation
 # Expected: cia check passes
+# ctx is a structured context buffer for sub-agent invocations.
 
-#cap llm,net
-#version V1
+#cap llm("local-small"),net("example.com")
 
-F summarize(url:str) -> str !llm,net
-#ctx {url: str, max_tokens: i64}
+F summarize(url:str, ctx:ctx) -> res<str,str> !llm,net
 @0
-  r0:res<str,str> = net.get url
-  r1:str = try r0 @err
-  r2:res<str,str> = llm.call "Summarize this:" (r1)
-  r3:str = try r2 @llm_err
-  ret r3
+  r0:res<tainted<str>,str> = net.get url
+  r1:tainted<str> = try r0 @err
+  r2:res<tainted<str>,str> = llm.call "summarize" r1
+  r3:tainted<str> = try r2 @err
+  r4:str = validate r3 "nonempty"
+  r5:res<str,str> = ok r4
+  ret r5
 @err(e:str)
-  emit NEXT
-  ret "unavailable"
-@llm_err(e:str)
-  emit NEXT
-  ret "summarization failed"
+  r6:res<str,str> = err e
+  ret r6

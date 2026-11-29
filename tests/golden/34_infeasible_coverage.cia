@@ -1,15 +1,14 @@
-# Broken: try after dominating need (infeasible err path)
-# Expected: I|INFEASIBLE_ERR|L10|dominated_by=L9
+# Expected: I|L11|C12|INFEASIBLE_ERR|dominated_by=L09
+# need after a dominating is_some check: the @missing edge is unreachable.
 
-#cap net,fs
-#version V1
+#cap net("example.test")
 
-F infeasible(x:opt<i64>) -> i64
+F infeasible(x:opt<i64>) -> i64 !net
 @0
-  r0:bool = opt.is_some r0
+  r0:bool = opt.is_some x
   br r0 @has @missing
 @has
-  r1:i64 = need r0 @missing
+  r1:i64 = need x @missing
   r2:res<i64,str> = net.get "https://example.test"
   r3:i64 = try r2 @err
   ret r3

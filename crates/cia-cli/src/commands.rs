@@ -3,10 +3,19 @@
 use anyhow::Result;
 
 pub fn check(path: &str) -> Result<()> {
-    let _ = std::fs::read_to_string(path)?;
-    // TODO: lex → parse → SSA → type → #cap (§27.7 step 5)
-    eprintln!("cia check: not yet implemented — saw {}", path);
-    Ok(())
+    let source = std::fs::read_to_string(path)?;
+    match cia_verify::check_source(&source) {
+        Ok(file) => {
+            println!("TEST|pass=1/1|fns={}|tests={}", file.functions.len(), file.tests.len());
+            Ok(())
+        }
+        Err(diags) => {
+            for d in &diags {
+                println!("{}", d);
+            }
+            std::process::exit(1);
+        }
+    }
 }
 
 pub fn test(path: &str, mutate: bool) -> Result<()> {

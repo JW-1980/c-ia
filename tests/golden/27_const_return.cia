@@ -1,8 +1,7 @@
-# Broken: effectful function returns a constant
-# Expected: E|CONST_RETURN|L3
+# Expected: E|L06|C01|CONST_RETURN|fn=bad_fetch
+# Effectful function returns a constant.
 
 #cap net
-#version V1
 
 F bad_fetch() -> i64 !net
 @0

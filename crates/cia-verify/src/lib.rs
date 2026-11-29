@@ -1,10 +1,34 @@
-//! cia-verify — SSA checker, type checker, and capability verifier.
+//! Top-level verification driver — runs the three passes in order (§27.3).
 //!
-//! Three passes over the typed AST, in order (§27.3):
-//!   1. ssa.rs   — each register assigned exactly once
-//!   2. types.rs  — opcode operand types, ret matches signature
-//!   3. caps.rs   — effect opcodes ⊆ #cap, declared !effects are live
+//! `cia check` calls this; it never silently accepts input. Parse errors
+//! short-circuit (there is no AST to verify), otherwise SSA runs first,
+//! then types, then capabilities. Diagnostics from all three passes are
+//! merged and sorted by source position so output is deterministic.
 
 pub mod caps;
 pub mod ssa;
 pub mod types;
+
+use cia_syntax::ast::File;
+use cia_syntax::diag::{self, Diagnostic};
+
+pub fn verify(file: &File) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    out.extend(ssa::check(file));
+    out.extend(types::check(file));
+    out.extend(caps::check(file));
+    diag::sort(&mut out);
+    out
+}
+
+/// Parse and verify a source string in one call.
+pub fn check_source(source: &str) -> Result<File, Vec<Diagnostic>> {
+    match cia_syntax::parser::parse(source) {
+        Ok(file) => {
+            let diags = verify(&file);
+            let has_error = diags.iter().any(|d| d.severity == cia_syntax::diag::Severity::Error);
+            if has_error { Err(diags) } else { Ok(file) }
+        }
+        Err(diags) => Err(diags),
+    }
+}

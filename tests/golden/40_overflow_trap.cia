@@ -1,9 +1,7 @@
-# Broken: i64 addition overflow
-# Note: This passes cia check but traps at runtime.
-# Expected: runtime trap (E|ARITH_OVERFLOW|L5|op=add|a=9223372036854775807|b=1)
+# Expected: runtime trap — FAIL|L10|C12|ARITH_OVERFLOW|op=add|a=9223372036854775807|b=1
+# i64 overflow traps (§28.1). cia check passes; cia test traps.
 
 #cap env
-#version V1
 
 F overflow() -> i64
 @0
@@ -11,3 +9,9 @@ F overflow() -> i64
   r1:i64 = 1
   r2:i64 = add r0 r1
   ret r2
+
+T test_overflow
+@0
+  r0:i64 = call overflow()
+  _:unit = assert.eq r0 0
+  ret unit

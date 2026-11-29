@@ -1,8 +1,8 @@
-# Broken: scope violation (cia patch targeting outside scope)
-# Expected: E|SCOPE_VIOLATION|L1
+# Expected: E|L01|C01|SCOPE_VIOLATION
+# Marker: raised by `cia patch` when it targets a path outside --scope-lock,
+# not by `cia check`. Kept as the target for the patch-level test (§27.5).
 
 #cap env
-#version V1
 
 F outside_scope() -> i64
 @0

@@ -1,40 +1,55 @@
 # CIA — Benchmark Corpus: T2 SQLite CRUD
 # Task: Insert N records, query with parameterized filter, update one, delete by ID, report counts.
-# Effects: db.query, db.exec, auth<Role>
+# Effects: db.query, db.exec
+#
+# Returns (inserted, queried, remaining). No reassignments; error handlers are
+# parameterised with the str error so try/need arity is satisfied.
 
-#version V1
-#cap db
-#schema Record { id:i64, label:str, value:i64 }
+#cap db("app")
+#schema Record {
+  id:i64
+  label:str
+  value:i64
+}
 
-F crud_workflow(db_path:str, filter_label:str) -> (i64, i64, i64) !db
-#why "Insert, query, update, delete — report row counts"
+#why "Insert 3 rows, query by label, update one, delete it, count remaining"
+F crud_workflow(filter_label:str) -> res<arr<i64>,str> !db
 @0
-  r0:res<i64,str> = db.exec "INSERT INTO records (label, value) VALUES ('alpha', 10), ('beta', 20), ('gamma', 30)" db_path
+  r0:res<i64,str> = db.exec "INSERT INTO records (label, value) VALUES ('alpha', 10), ('beta', 20), ('gamma', 30)"
   r1:i64 = try r0 @exec_err
-  r2:res<[Record],str> = db.query "SELECT id, label, value FROM records WHERE label=$1" (filter_label) db_path
-  r3:[Record] = try r2 @query_err
-  r4:i64 = arr.len r3
-  r5:res<i64,str> = db.exec "UPDATE records SET value=99 WHERE id=$1" (r3.0.id) db_path
-  r6:i64 = try r5 @update_err
-  r7:res<i64,str> = db.exec "DELETE FROM records WHERE id=$1" (r3.0.id) db_path
-  r8:i64 = try r7 @delete_err
-  r9:res<i64,str> = db.query "SELECT COUNT(*) FROM records" () db_path
-  r10:i64 = try r9 @count_err
-  r11:i64 = 3
-  r12:i64 = sub r11 r8
-  ret (r1, r4, r10)
+  r2:res<arr<Record>,str> = db.query "SELECT id, label, value FROM records WHERE label=$1" (filter_label)
+  r3:arr<Record> = try r2 @query_err
+  r4:i64 = len r3
+  r5:opt<Record> = arr.get r3 0
+  r6:Record = need r5 @empty
+  r7:i64 = field r6 "id"
+  r8:res<i64,str> = db.exec "UPDATE records SET value=99 WHERE id=$1" (r7)
+  r9:i64 = try r8 @update_err
+  r10:res<i64,str> = db.exec "DELETE FROM records WHERE id=$1" (r7)
+  r11:i64 = try r10 @delete_err
+  r12:res<i64,str> = db.query "SELECT COUNT(*) FROM records"
+  r13:i64 = try r12 @count_err
+  r14:arr<i64> = arr.new
+  r15:arr<i64> = arr.push r14 r1
+  r16:arr<i64> = arr.push r15 r4
+  r17:arr<i64> = arr.push r16 r13
+  r18:res<arr<i64>,str> = ok r17
+  ret r18
+@empty
+  r19:res<arr<i64>,str> = err "no_rows"
+  ret r19
 @exec_err(e:str)
-  emit NEXT
-  ret (0, 0, 0)
+  r20:res<arr<i64>,str> = err e
+  ret r20
 @query_err(e:str)
-  emit NEXT
-  ret (0, 0, 0)
+  r21:res<arr<i64>,str> = err e
+  ret r21
 @update_err(e:str)
-  emit NEXT
-  ret (0, 0, 0)
+  r22:res<arr<i64>,str> = err e
+  ret r22
 @delete_err(e:str)
-  emit NEXT
-  ret (0, 0, 0)
+  r23:res<arr<i64>,str> = err e
+  ret r23
 @count_err(e:str)
-  emit NEXT
-  ret (0, 0, 0)
+  r24:res<arr<i64>,str> = err e
+  ret r24

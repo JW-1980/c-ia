@@ -1,20 +1,22 @@
-# Valid: M block with #registry and #ref
 # Expected: cia check passes
+# M block with up and down; @persist schema changes require one (§17).
 
-#cap env
-#version V1
+#cap db("app")
+#schema @persist Record {
+  id:i64
+  label:str
+}
 
-F version() -> str
+F version() -> i64
 @0
-  r0:str = "1.0.0"
-  ret r0
+  ret 2
 
-M registry
-#registry
-  name = "cia-math"
-  version = "0.1.0"
-  entry = "sum_discounted"
-#ref GH-42
-  "Depends on rate lookup"
-#ref GH-43
-  "Needs mock for net.get"
+M add_label from 1 to 2
+up
+@0
+  r0:res<i64,str> = db.exec "ALTER TABLE records ADD COLUMN label TEXT"
+  ret unit
+down
+@0
+  r0:res<i64,str> = db.exec "ALTER TABLE records DROP COLUMN label"
+  ret unit

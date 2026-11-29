@@ -1,51 +1,39 @@
 # CIA — Benchmark Corpus: T5 Streaming aggregation
 # Task: Read a 10 MB JSONL file line-by-line, compute a running sum, write to CSV.
-# Effects: fs.read_stream, stream.next, arr.push, fs.write
+# Effects: fs.read_stream, stream.next, chunk.value/done, fs.write
+#
+# Stream data never outlives the block that reads it, so the arena's O(1) free
+# still holds: peak memory is one chunk plus the accumulator, independent of file
+# size (§26.3). The stream handle is consumed by the loop and never returned.
 
-#version V1
-#cap fs
-#schema Row { key:str, value:f64 }
+#cap fs("data")
+#schema Row {
+  key:str
+  value:f64
+}
 
-F aggregate_jsonl(input_path:str, output_path:str) -> i64 !fs
-#why "Stream JSONL, sum values, write CSV — constant memory"
+#why "Stream JSONL, accumulate a running sum, write a one-line CSV"
+F aggregate_jsonl(input_path:str, output_path:str) -> f64 !fs
 @0
   r0:stream<str> = fs.read_stream input_path
-  r1:arr<f64> = arr.new
-@loop(r0, r1)
-  r2:chunk<str> = stream.next r9
-  r3:bool = chunk.done r2
-  br r3 @finish @process
-@process
-  r4:str = chunk.value r2
-  r5:res<Row,str> = json.parse r4 #schema Row
-  r6:Row = try r5 @parse_err
-  r7:f64 = field.value r6
-  r8:() = arr.push r1 r7
-  r9:stream<str> = r10
-  loop @loop(r9, r1)
-@parse_err
-  emit WARN
-  r9:stream<str> = r10
-  loop @loop(r9, r1)
-@finish(r0, r1)
-  r9:i64 = arr.len r1
-  r10:f64 = 0.0
-@sum_loop(r10, r9, r1)
-  r11:bool = ge r12 r9
-  br r11 @write @add
-@add
-  r12:opt<f64> = arr.get r13 r12
-  r13:f64 = need r12 @no_val
-  r10:f64 = add r10 r13
-  r12:i64 = add r12 1
-  loop @sum_loop(r10, r12, r13)
-@no_val
-  r12:i64 = add r12 1
-  loop @sum_loop(r10, r12, r13)
-@write
-  r14:str = str.fmt "total,{}" r10
-  r15:res<(),str> = fs.write output_path r14
-  r16:() = try r15 @write_err
-  ret r10
+  jmp @read(r0, 0.0)
+@read(s:stream<str>, acc:f64)
+  r1:chunk<str> = stream.next s
+  r2:bool = chunk.done r1
+  br r2 @finish(acc) @parse(s, acc)
+@parse(s:stream<str>, acc:f64)
+  r3:str = chunk.value r1
+  r4:res<Row,str> = json.parse r3
+  r5:Row = try r4 @skip_row(s, acc)
+  r6:f64 = field r5 "value"
+  r7:f64 = add acc r6
+  jmp @read(s, r7)
+@skip_row(s:stream<str>, acc:f64)
+  jmp @read(s, acc)
+@finish(total:f64)
+  r8:str = str.fmt "total,{}" total
+  r9:res<unit,str> = fs.write output_path r8
+  r10:unit = try r9 @write_err
+  ret total
 @write_err(e:str)
-  trap "cannot write output"
+  trap "cannot_write_output"

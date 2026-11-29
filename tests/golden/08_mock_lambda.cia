@@ -1,19 +1,16 @@
-# Valid: #mock with lambda body
-# Expected: cia check passes; mock targets are inside T-block
+# Expected: cia check passes
+# Mock with a lambda body: r13 is bound by the target, body is pure.
 
 #cap env
-#version V1
 
-F compute(x:i64) -> i64
+F double(x:i64) -> i64
 @0
-  r0:i64 = get_input
-  r1:i64 = mul r0 2
-  ret r1
+  r0:i64 = add x x
+  ret r0
 
-T test_compute
-#mock get_input = 21
+T test_double
+#mock ext.call calc r13 -> mul r13 2
 @0
-  r0:i64 = call compute(21)
-  r1:i64 = 42
-  assert.eq r0 r1
-  ret true
+  r0:i64 = call double(21)
+  _:unit = assert.eq r0 42
+  ret unit

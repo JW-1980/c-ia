@@ -1,19 +1,16 @@
-# Broken: mock body calls effect opcode
-# Expected: E|MOCK_ESCAPE|L5|effect=net
+# Expected: E|L13|C24|MOCK_ESCAPE|effect=net
+# Mock body calls an effect opcode; lambda bodies must be pure.
 
-#cap net
-#version V1
+#cap net("example.test")
 
-F fetch() -> i64 !net
+F fetch() -> res<str,str> !net
 @0
-  r0:res<i64,str> = net.get "https://example.test"
-  r1:i64 = try r0 @err
+  r0:res<tainted<str>,str> = net.get "https://example.test"
+  r1:str = validate r0
   ret r1
-@err(e:str)
-  ret 0
 
 T test_fetch
-#mock net.get = net.get "https://real.test"
+#mock ext.call calc -> net.get "https://real.test"
 @0
-  r0:i64 = call fetch()
-  ret true
+  r0:res<str,str> = call fetch()
+  ret unit

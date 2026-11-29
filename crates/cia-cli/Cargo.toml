@@ -9,10 +9,7 @@ cia-syntax = { path = "../cia-syntax" }
 cia-verify = { path = "../cia-verify" }
 cia-exec   = { path = "../cia-exec" }
 clap       = { version = "4.5", features = ["derive"] }
-thiserror  = "2.0"
 anyhow     = "1.0"
-colored    = "2.1"
-sha2       = "0.10"
 
 [[bin]]
 name = "cia"

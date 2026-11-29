@@ -1,8 +1,8 @@
-# Broken: patch with two inserts at the same line
-# Expected: E|PATCH_COLLISION|L5
+# Expected: E|L05|C01|PATCH_COLLISION
+# Marker: two `+5` inserts in one patch file collide.
+# The error is raised by `cia patch`, not `cia check`.
 
 #cap env
-#version V1
 
 F collided() -> i64
 @0

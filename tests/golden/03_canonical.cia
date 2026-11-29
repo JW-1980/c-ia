@@ -1,38 +1,83 @@
-# Valid: canonical example (§16.4)
-# Expected: all T-blocks pass
+# Expected: cia check passes
+# Canonical example (FDD §16.4). Trace: items {20,NL},{80,NL}; only 20 < 50;
+# mock lambda sub r13 16 gives 20-16=4. assert.eq r4 4 passes.
 
-#cap net,fs,db,env
-#version V1
-#schema Item { id:i64, price:f64, country:str }
+#cap net("api.example.com", secret="API_KEY"),wasm("tax_calc.wasm"),env,sup
+#secret API_KEY
+#authority verify_session mints PayoutApprover
 
-F sum_discounted(auth:str, url:str, items:str) -> f64 !net,fs,db
-#why "Sum of item prices with VAT, gated before payout"
+#ext wasm calc_vat(r0:i64, r1:str) -> i64 "tax_calc.wasm#calc_vat"
+
+#schema Item {
+  price:i64
+  country:str
+}
+
+#why "verify_session: bearer token in, linear PayoutApprover proof out"
+F verify_session(r0:tainted<str>) -> res<auth<PayoutApprover>,str>
 @0
-  r0:res<i64,str> = net.get url
-  r1:i64 = try r0 @http_err
-  r2:res<str,str> = fs.read "rates.json"
-  r3:str = try r2 @fs_err
-  r4:res<[Item],str> = json.parse r3 #schema Item
-  r5:[Item] = try r4 @parse_err
-  r6:f64 = 0.0
-@loop(r6, r5)
-  r7:opt<Item> = arr.next r9
-  r8:bool = opt.is_some r7
-  br r8 @body @finish
+  r1:res<str,str> = validate r0 "bearer_jwt"
+  r2:str = try r1 @deny
+  r3:bool = ne r2 ""
+  br r3 @grant @deny("empty_token")
+@grant
+  r4:auth<PayoutApprover> = auth.mint
+  r5:res<auth<PayoutApprover>,str> = ok r4
+  ret r5
+@deny(r6:str)
+  r7:res<auth<PayoutApprover>,str> = err r6
+  ret r7
+
+#why "sum: VAT-inclusive total of items priced below 50, gated before payout"
+F sum_discounted(r0:auth<PayoutApprover>, r1:str) -> res<i64,str> !net,wasm,env,sup
+@0
+  r2:secret<str> = sys.secret "API_KEY"
+  r3:res<tainted<str>,str> = net.get r1 r2
+  r4:tainted<str> = try r3 @fail
+  r5:res<arr<Item>,str> = json.parse r4
+  r6:arr<Item> = try r5 @fail
+  r7:i64 = len r6
+  jmp @loop(0, 0)
+@loop(r8:i64, r9:i64)
+  r10:bool = lt r8 r7
+  br r10 @body @finish(r9)
 @body
-  r9:Item = opt.unwrap r7
-  r10:f64 = field.price r9
-  r11:str = field.country r9
-  r12:f64 = db.query "SELECT rate FROM vat WHERE country=$1" (r11)
-  r13:f64 = mul r10 r12
-  r6:f64 = add r6 r13
-  jmp @loop(r6, r9)
-@finish(r6)
-  ret r6
-@http_err(e:str)
-  emit NEXT
-  ret 0.0
-@fs_err(e:str)
-  trap "cannot read rates"
-@parse_err(e:str)
-  trap "invalid JSON"
+  r11:opt<Item> = arr.get r6 r8
+  r12:Item = need r11 @oob
+  r13:i64 = field r12 "price"
+  r14:str = field r12 "country"
+  r15:bool = lt r13 50
+  br r15 @add_item @next(r9)
+@add_item
+  r16:i64 = ext.call calc_vat(r13, r14)
+  r17:i64 = add r9 r16
+  jmp @next(r17)
+@next(r18:i64)
+  r19:i64 = add r8 1
+  jmp @loop(r19, r18)
+@finish(r20:i64)
+  _:unit = gate "approve_payout_total" r20
+  r21:res<i64,str> = ok r20
+  ret r21
+@oob
+  r22:res<i64,str> = err "idx_oob"
+  ret r22
+@fail(r23:str)
+  r24:res<i64,str> = err r23
+  ret r24
+
+T verify_sum_ok
+#mock sys.secret "API_KEY" -> "test_key"
+#mock net.get "https://api.example.com/items" -> "[{\"price\":20,\"country\":\"NL\"},{\"price\":80,\"country\":\"NL\"}]"
+#mock ext.call calc_vat r13 r14 -> sub r13 16
+#mock gate "approve_payout_total" -> unit
+@0
+  r0:tainted<str> = "valid.jwt.token"
+  r1:res<auth<PayoutApprover>,str> = call verify_session(r0)
+  r2:auth<PayoutApprover> = try r1 @tfail
+  r3:res<i64,str> = call sum_discounted(r2, "https://api.example.com/items")
+  r4:i64 = try r3 @tfail
+  _:unit = assert.eq r4 4
+  ret unit
+@tfail(r5:str)
+  trap "unexpected_err"

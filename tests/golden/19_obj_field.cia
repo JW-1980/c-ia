@@ -1,21 +1,23 @@
-# Valid: obj type with #schema and field access
 # Expected: cia check passes
+# obj is readable only via field after json.parse with #schema.
 
-#cap fs,json
-#version V1
-#schema Person { name:str, age:i64 }
+#cap fs("data")
+#schema Person {
+  name:str
+  age:i64
+}
 
-F load_person(path:str) -> Person !fs,json
+F load_person(path:str) -> res<str,str> !fs
 @0
-  r0:res<str,str> = fs.read path
-  r1:str = try r0 @read_err
-  r2:res<obj,str> = json.parse r1 #schema Person
-  r3:obj = try r2 @parse_err
-  r4:str = field.name r3
-  r5:i64 = field.age r3
-  r6:Person = {name:r4, age:r5}
-  ret r6
+  r0:res<tainted<str>,str> = fs.read path
+  r1:tainted<str> = try r0 @read_err
+  r2:res<Person,str> = json.parse r1
+  r3:Person = try r2 @parse_err
+  r4:str = field r3 "name"
+  ret r4
 @read_err(e:str)
-  trap "read failed"
+  r5:res<str,str> = err "read"
+  ret r5
 @parse_err(e:str)
-  trap "parse failed"
+  r6:res<str,str> = err "parse"
+  ret r6

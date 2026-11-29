@@ -1,12 +1,7 @@
-# Broken: net.get without #cap net
-# Expected: E|CAP_MISSING|L4|effect=net
+# Expected: E|L06|C30|CAP_UNDECLARED|mod=net
+# net.get without #cap net.
 
-#version V1
-
-F fetch(url:str) -> str
+F fetch(url:str) -> res<str,str>
 @0
-  r0:res<str,str> = net.get url
-  r1:str = try r0 @err
-  ret r1
-@err(e:str)
-  ret ""
+  r0:res<tainted<str>,str> = net.get url
+  ret r0

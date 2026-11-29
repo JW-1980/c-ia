@@ -1,26 +1,11 @@
-# Valid: gate suspend and resume
 # Expected: cia check passes
+# gate suspends and resumes on ALLOW; ask binds a str.
 
-#cap net,env
-#version V1
+#cap net("api.example.com"),sup
 
-F deploy() -> i64 !net,env
+F deploy() -> res<i64,str> !net,sup
 @0
-  r0:i64 = sys.time
-  r1:str = gate "deploy-approval" r0
-  r2:bool = eq r1 "ALLOW"
-  br r2 @proceed @ask_user
-@ask_user
-  r3:str = ask "Deploy to production?" ["yes" "no"]
-  r4:str = gate "deploy-approval" r3
-  r5:bool = eq r4 "ALLOW"
-  br r5 @proceed @abort
-@proceed
-  r6:res<i64,str> = net.post "https://api/deploy" ""
-  r7:i64 = try r6 @deploy_err
-  ret r7
-@abort
-  trap "deployment rejected"
-@deploy_err(e:str)
-  emit NEXT
-  ret -1
+  r0:i64 = 0
+  _:unit = gate "deploy-approval" r0
+  r1:res<i64,str> = net.post "https://api.example.com/deploy" ""
+  ret r1

@@ -1,8 +1,5 @@
-# Valid: mutual recursion
-# Expected: cia check passes; both functions verify
-
-#cap env
-#version V1
+# Expected: cia check passes
+# Mutual recursion. Distinct registers per function; SSA holds.
 
 F even(n:i64) -> bool
 @0
@@ -13,7 +10,7 @@ F even(n:i64) -> bool
   ret true
 @check
   r2:i64 = sub n 1
-  r3:bool = odd r2
+  r3:bool = call odd(r2)
   ret r3
 
 F odd(n:i64) -> bool
@@ -25,5 +22,5 @@ F odd(n:i64) -> bool
   ret false
 @check
   r2:i64 = sub n 1
-  r3:bool = even r2
+  r3:bool = call even(r2)
   ret r3

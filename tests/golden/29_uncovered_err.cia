@@ -1,8 +1,7 @@
-# Broken: net.get with try but no err path tested
-# Expected: E|UNCOVERED_ERR_PATH|L4
+# Expected: E|L09|C12|UNCOVERED_ERR_PATH
+# try at net.get: the @err edge is never exercised by any T-block.
 
-#cap net
-#version V1
+#cap net("example.test")
 
 F fetch_only(url:str) -> i64 !net
 @0
@@ -13,8 +12,8 @@ F fetch_only(url:str) -> i64 !net
   ret 0
 
 T test_fetch
+#mock net.get "https://example.test" -> 200
 @0
   r0:i64 = call fetch_only("https://example.test")
-  r1:i64 = 200
-  assert.eq r0 r1
-  ret true
+  _:unit = assert.eq r0 200
+  ret unit

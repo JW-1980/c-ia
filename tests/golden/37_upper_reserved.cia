@@ -1,8 +1,7 @@
-# Broken: uppercase function name (reserved naming convention)
-# Expected: E|RESERVED_NAME|L1
+# Expected: E|L06|C01|RESERVED_NAME|name=NET_handler
+# Function names are lowercase; a Capitalised identifier is a schema/role.
 
 #cap env
-#version V1
 
 NET_handler() -> i64
 @0

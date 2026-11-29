@@ -1,42 +1,46 @@
 # CIA — Benchmark Corpus: T1 HTTP + JSON filtering
 # Task: Fetch a paginated JSON API, filter items where price > threshold, sum the total.
-# Effects: net.get, json.parse, json.dump, schema
+# Effects: net.get, json.parse, #schema
+#
+# Loop-carried SSA via block parameters. r1 (threshold) is a function parameter
+# and is read directly in @body — no shadowing, no use-before-def.
+# Trace with prices [10,20,30], threshold 15: 10 skipped; 20 and 30 pass; total 50.0.
 
-#version V1
-#cap net
-#schema Item { id:i64, price:f64, name:str }
+#cap net("api.example.com")
+#schema Item {
+  id:i64
+  price:f64
+  name:str
+}
 
+#why "Sum the prices of items strictly greater than threshold"
 F sum_over_threshold(url:str, threshold:f64) -> f64 !net
-#why "Fetch items, filter by price, sum totals"
 @0
-  r0:res<str,str> = net.get url
-  r1:str = try r0 @fetch_err
-  r2:res<[Item],str> = json.parse r1 #schema Item
-  r3:[Item] = try r2 @parse_err
-  r4:i64 = arr.len r3
-  r5:f64 = 0.0
-  r6:i64 = 0
-@loop(r5, r6, r3)
-  r7:bool = ge r9 r4
-  br r7 @done @filter
-@filter
-  r8:opt<Item> = arr.get r11 r9
-  r9:Item = need r8 @no_item
-  r10:f64 = field.price r9
-  r11:bool = gt r10 r6
-  br r11 @accumulate @next
-@accumulate
-  r5:f64 = add r5 r10
-  r9:i64 = add r9 1
-  loop @loop(r5, r9, r11)
-@next
-  r9:i64 = add r9 1
-  loop @loop(r5, r9, r11)
-@done
-  ret r5
+  r0:res<tainted<str>,str> = net.get url
+  r1:tainted<str> = try r0 @fetch_err
+  r2:res<arr<Item>,str> = json.parse r1
+  r3:arr<Item> = try r2 @parse_err
+  r4:i64 = len r3
+  jmp @loop(0.0, 0)
+@loop(acc:f64, i:i64)
+  r5:bool = ge i r4
+  br r5 @done(acc) @body
+@body
+  r6:opt<Item> = arr.get r3 i
+  r7:Item = need r6 @done(acc)
+  r8:f64 = field r7 "price"
+  r9:bool = gt r8 threshold
+  br r9 @take @skip
+@take
+  r10:f64 = add acc r8
+  r11:i64 = add i 1
+  jmp @loop(r10, r11)
+@skip
+  r12:i64 = add i 1
+  jmp @loop(acc, r12)
+@done(total:f64)
+  ret total
 @fetch_err(e:str)
-  emit NEXT
   ret 0.0
 @parse_err(e:str)
-  emit NEXT
   ret 0.0

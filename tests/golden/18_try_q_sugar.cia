@@ -1,8 +1,5 @@
-# Valid: ? sugar for try
-# Expected: cia check passes; ? parses identically to try
-
-#cap env
-#version V1
+# Expected: cia check passes
+# ? is sugar for try. Both forms parse to Opcode::Try.
 
 F unwrap_or(x:res<i64,str>) -> i64
 @0

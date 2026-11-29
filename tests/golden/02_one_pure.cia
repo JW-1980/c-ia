@@ -1,5 +1,5 @@
-# Valid: one pure function
-# Expected: cia check passes
+# Expected: cia check passes; no warnings
+# Pure constant return is allowed for effect-free functions (§8.1)
 
 F answer() -> i64
 @0

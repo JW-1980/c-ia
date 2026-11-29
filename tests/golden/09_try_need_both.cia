@@ -1,29 +1,27 @@
-# Valid: try and need in the same function
-# Expected: cia check passes; both error paths covered
+# Expected: cia check passes
+# try targets declare exactly one str param; need targets declare none.
 
-#cap net,fs
-#version V1
+#cap net("example.com"),fs("data")
 
 F load_or_default(url:str, path:str) -> str !net,fs
 @0
-  r0:res<str,str> = net.get url
-  r1:str = try r0 @net_err
-  r2:res<str,str> = fs.read path
-  r3:str = need r2 @fs_miss
-  r4:i64 = len r1
-  r5:bool = gt r4 0
-  br r5 @use_net @use_fs
+  r0:res<tainted<str>,str> = net.get url
+  r1:tainted<str> = try r0 @net_err
+  r2:str = validate r1 "nonempty"
+  r3:res<tainted<str>,str> = fs.read path
+  r4:tainted<str> = try r3 @fs_err
+  r5:str = validate r4 "nonempty"
+  r6:i64 = len r2
+  r7:bool = gt r6 0
+  br r7 @use_net @use_fs
 @use_net
-  ret r1
+  ret r2
 @use_fs
-  ret r3
-@net_err(e:str)
-  r4:res<str,str> = fs.read path
-  r5:str = need r4 @both_miss
   ret r5
-@fs_miss
-  r0:res<str,str> = net.get url
-  r1:str = try r0 @both_miss
-  ret r1
-@both_miss
+@net_err(e:str)
+  r8:res<tainted<str>,str> = fs.read path
+  r9:tainted<str> = try r8 @fs_err
+  r10:str = validate r9 "nonempty"
+  ret r10
+@fs_err(e:str)
   ret "default"

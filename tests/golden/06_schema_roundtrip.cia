@@ -1,22 +1,24 @@
-# Valid: JSON schema roundtrip
 # Expected: cia check passes
+# json.parse unwraps taint into a typed #schema.
 
-#cap fs
-#version V1
-#schema Config { host:str, port:i64, tls:bool }
+#cap fs("data")
+#schema Config {
+  host:str
+  port:i64
+  tls:bool
+}
 
-F load_config(path:str) -> Config !fs
+F load_config(path:str) -> res<Config,str> !fs
 @0
-  r0:res<str,str> = fs.read path
-  r1:str = try r0 @read_err
-  r2:res<obj,str> = json.parse r1 #schema Config
-  r3:obj = try r2 @parse_err
-  r4:str = field.host r3
-  r5:i64 = field.port r3
-  r6:bool = field.tls r3
-  r7:Config = {host:r4, port:r5, tls:r6}
-  ret r7
+  r0:res<tainted<str>,str> = fs.read path
+  r1:tainted<str> = try r0 @read_err
+  r2:res<Config,str> = json.parse r1
+  r3:Config = try r2 @parse_err
+  r4:res<Config,str> = ok r3
+  ret r4
 @read_err(e:str)
-  trap "cannot read config"
+  r5:res<Config,str> = err e
+  ret r5
 @parse_err(e:str)
-  trap "invalid config JSON"
+  r6:res<Config,str> = err "invalid_config"
+  ret r6

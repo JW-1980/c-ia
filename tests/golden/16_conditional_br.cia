@@ -1,8 +1,5 @@
-# Valid: conditional br with family forms
 # Expected: cia check passes
-
-#cap env
-#version V1
+# br takes a bool; both targets are parameterised labels.
 
 F classify(x:i64, y:i64) -> str
 @0

@@ -1,12 +1,11 @@
-# Broken: #mock outside T-block
-# Expected: E|MOCK_IN_PROD|L3
+# Expected: E|L11|C01|MOCK_IN_PROD
+# #mock outside a T-block.
 
 #cap env
-#version V1
 
 F compute() -> i64
 @0
-  r0:i64 = get_input
+  r0:i64 = 7
   ret r0
 
-#mock get_input = 42
+#mock net.get "x" -> "y"
