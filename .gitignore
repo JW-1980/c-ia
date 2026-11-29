@@ -1,4 +1,6 @@
 .harness/
+target/
+Cargo.lock
 *.swp
 *.swo
 *~

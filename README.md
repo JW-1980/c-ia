@@ -31,6 +31,30 @@ tests/
 benches/corpus/   ← 5 tasks × 3 languages (CIA / Rust / Python)
 ```
 
+## Building the compiler
+
+Rust 1.100+ is required. The four-crate workspace builds with:
+
+```sh
+cargo check --workspace
+```
+
+On Android / Termux-derived environments the linker needs two extra search
+paths for `libunwind`. See [.cargo/README.md](.cargo/README.md), or run:
+
+```sh
+RUSTFLAGS="-L $PREFIX/lib -L $PREFIX/aarch64-linux-android/lib" cargo build --workspace
+```
+
+**Current status:** `cargo check --workspace` and `cargo build --workspace`
+both pass. `cia --version` prints `cia 0.1.0`. The lexer is implemented; the
+parser, verifier passes, and interpreter are stubs. `cia check` on a golden
+fixture currently emits parse errors because the fixtures use `# Expected:`
+comment headers, which are not CIA syntax — CIA has no comment form other
+than `#why` (§3.3). That mismatch is the next thing to fix when implementing
+the parser: the fixture headers should live in a separate `.expected` file,
+not in the dossier itself.
+
 ## Reading guide
 
 Start at [`docs/FDD.md`](docs/FDD.md):
