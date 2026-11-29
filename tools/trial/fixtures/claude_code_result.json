@@ -1,0 +1,17 @@
+{
+  "_comment": "A recorded Claude Code /v1 output shape, trimmed. Used by tools/trial/run.py selftest and by the README's smoke test so the pipeline can be exercised without spending a token.",
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "duration_ms": 41230,
+  "num_turns": 3,
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "result": "Here is the file:\n```rust\nfn main() { println!(\"ok\"); }\n```\n",
+  "total_cost_usd": 0.1181,
+  "usage": {
+    "input_tokens": 51200,
+    "cache_creation_input_tokens": 1800,
+    "cache_read_input_tokens": 48000,
+    "output_tokens": 640
+  }
+}

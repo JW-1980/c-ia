@@ -41,6 +41,28 @@ Rules:
 
 Prices are **data, not constants**: they change monthly. Keep them in a dated table (`pricing.json`) with a `source` and `as_of` field per row, and refuse to price a model that has no row (no defaults, no interpolation).
 
+## 3a. Collecting the numbers without an API key
+
+A subscription client is enough. Claude Code reports the same four buckets in its
+headless output:
+
+```sh
+claude -p "$(cat prompt.txt)" --output-format json
+```
+
+That JSON carries `usage.input_tokens`, `usage.cache_creation_input_tokens`,
+`usage.cache_read_input_tokens`, `usage.output_tokens` and often
+`total_cost_usd`. `tools/trial/run.py` normalizes that shape (or the API's, or
+the ledger's own), prices it, runs the produced code, and appends a ledger row:
+
+```sh
+python3 tools/trial/run.py run --task 06 --lang rust --model claude-sonnet-5.5
+python3 tools/trial/run.py report
+```
+
+If a client omits `cache_read_input_tokens`, record it as zero **and say so** in
+the row's note: that overstates cost, and a table built on it is an upper bound.
+
 ## 4. Three runs per cell, minimum
 
 Per (task × language × model): one pilot run with no cache warm, then two runs from a warm prefix, and report the *median* cost with all three logged. The variance between runs of the same cell is usually larger than the difference between two competent implementations, so a single run is not a result.
