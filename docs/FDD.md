@@ -1,6 +1,6 @@
 # CIA — Functional Design Document
 
-> **Status: design only. Nothing in this document is implemented.** This repository contains documents and a license — no compiler, runtime, or `cia` binary. Everything below is a target specification.
+> **Status: design plus a scaffold.** There is no `cia` binary. `crates/` contains a Rust workspace (§27) in which the lexer, AST, and diagnostic types exist and every other component — parser, verifier passes, interpreter, codegen — is a stub. Everything below is a target specification unless §27.7 says otherwise.
 >
 > **How to read the labels.** **[ENFORCED]** — rejected mechanically by the compiler, verifier, or runtime. **[POLICY]** — depends on the agent choosing to comply; auditable after the fact, not prevented. **[OS]** — enforced only if the deployment puts the trust root outside the agent's write boundary (§7.3). Every number (token counts, latencies, cache discounts, coverage thresholds) is a **design hypothesis**, not a measurement, until the benchmark in §22 has been run.
 >
@@ -18,8 +18,8 @@ Its thesis is **Enforcement over Prose**: wherever a rule can be checked mechani
 
 | § | Title | What it settles |
 | :--- | :--- | :--- |
-| 1 | Status & Roadmap | What exists (nothing), build order, the MVP slice |
-| 2 | Vision & Non-Goals | Why a new language; what is deliberately excluded |
+| 1 | Status & Roadmap | What exists (a scaffold), build order, the MVP slice |
+| 2 | Vision & Non-Goals | Why a new language; what is deliberately excluded; peer designs |
 | 3 | Programming Model | Single-file dossier, flat SSA, how an agent writes `.cia` |
 | 4 | Compilation & Targets | Dual-speed native pipeline, CPUs, OSes, interop tiers |
 | 5 | The Handler | Tooling without an IDE; GUI strategy |
@@ -48,7 +48,9 @@ Its thesis is **Enforcement over Prose**: wherever a rule can be checked mechani
 | 28 | Semantic Edge-Case Table | Traps vs. errors; overflow; NaN; UTF-8; exhaustion tuples |
 | 29 | Tokenizer Benchmark Protocol | 5-task corpus; 4-tokenizer matrix; agent trial |
 | 30 | Parked for Post-MVP | Good ideas that must not block the thesis test |
-| 31 | Opcode-Frequency Audit | Measured: opcodes are 11.4% of source; abbreviating is not worth it |
+| 31 | Opcode-Frequency Audit | Measured: opcodes are 11.4% of source; and the 8-vocabulary token audit (§31.4): CIA +38% vs Rust |
+| 32 | Compiler Engineering Constraints | Data layout, pass discipline, backend choice, whole-program wins |
+| 33 | Research Inputs & Verification | Every external claim this document leans on, and its status |
 
 ---
 
@@ -56,10 +58,10 @@ Its thesis is **Enforcement over Prose**: wherever a rule can be checked mechani
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 — Language core | Grammar (§16.1), opcode table (§16.2), minimal program (§16.3) and canonical example (§16.4) as the acceptance tests | Not started |
-| 1 — `cia check` | Lexer, LL(1) parser, type check, SSA check, security types, one locked diagnostic format | Not started |
+| 0 — Language core | Grammar (§16.1), opcode table (§16.2), minimal program (§16.3) and canonical example (§16.4) as the acceptance tests | Frozen by this document |
+| 1 — `cia check` | Lexer, LL(1) parser, type check, SSA check, security types, one locked diagnostic format | In progress — lexer, AST and diagnostic types exist; parser and all three verifier passes are stubs (§27.7) |
 | 2 — `cia test` | Bytecode interpreter, `T`-blocks, `#mock`, `assert.*`, non-vacuity | Not started |
-| 3 — Tokenizer benchmark | §22.1 — replaces every hypothesis in §13 with numbers | Not started |
+| 3 — Tokenizer benchmark | §22.1 — replaces every hypothesis in §13 with numbers | **Partially done** — 8 vocabularies, 5 tasks, 3 languages measured (§31.4). Result: CIA +38% vs Rust, gate `RETHINK`; retry and cache halves unmeasured |
 | 4 — Sandbox | `#cap` ∩ policy, deterministic limits, OS-enforced scope lock | Not started |
 | 5 — Verification | Mutation with equivalent quarantine, fuzz, effect-boundary coverage | Not started |
 | 6 — Orchestrator | Off-host trust root, signed receipts, `#registry`, ledger | Not started |
@@ -95,6 +97,20 @@ Harness engineering (better prompts, better tools around Python) helps, but it c
 | Security against a host-controlling adversary | If the agent owns the host, every guarantee is advisory. | Off-host trust root (§7.3); otherwise `LOCAL-UNSIGNED`. |
 | Replacing human review | Raises the floor against *lazy* cheating only. | Technical Supervisor + oracles (§12). |
 
+### 2.3 Peer Designs (2026): What to Copy and What to Reject
+
+CIA is not the only attempt at an agent-first language. Five projects in this space overlap enough to be evidence for or against specific design choices. Their numbers are **self-reported and not reproduced here** (§33 records status).
+
+| Project | Shape | Copied into CIA | Rejected, and why |
+| :--- | :--- | :--- | :--- |
+| **Vera** (`aallan/vera`, veralang.dev) | Wasm/WASI; no variable names at all — typed De Bruijn slots `@T.n`; mandatory `requires`/`ensures`/`effects`; three-tier Z3 | Termination discipline and the contract-lowering audit (§30.6, §30.8) | Mandatory contracts on every function, and name-free slots: the first slows the MVP, the second contradicts §13.3. |
+| **Quasar** (`arXiv:2506.12202`) | Language specialized for LLM *code actions*; static call graph identifies independently dispatchable external calls | Static `gate` batching from the call graph (§11) | The performance results are about tool-calling agents, not compiled programs. Nothing else transfers. |
+| **Grenat** (`itsmedit/grenat`) | Rust frontend → Cranelift (dev) + LLVM (release); effects, taint, Perceus RC, cassettes | The `-25%` average / `+18%` short-task token warning (§13.2, §22.6) | Reference counting, effects beyond `#cap`, and a two-backend split (§32.3). |
+| **Promise** (`promise-language/promise`) | Go + ANTLR4 → LLVM 22 | Confirms *zero macros, zero conditional compilation* (§2.2, §3.3) | Human-oriented syntax: a Pratt parser and AST are cost CIA does not pay (§32.4). |
+| **`wys`** (`1ppe1/wys`) | Rust → LLVM | Confirms *enforcement over prose* for capabilities, approvals, budgets | Python-like surface syntax. |
+
+**The honest tension.** Vera is the extreme of terseness — it removes names entirely — and reports strong `pass@1` on its own benchmark. The semantic-density argument (§13.3) says the opposite about identifiers. Both can be right: structural terseness and naming are different variables, and Vera's benchmark does not isolate them. §22.6 is the experiment that decides it for CIA; until then this document does not claim the answer.
+
 ---
 
 ## 3. Programming Model
@@ -102,6 +118,8 @@ Harness engineering (better prompts, better tools around Python) helps, but it c
 ### 3.1 Single-File Dossier
 
 A `.cia` file is a **dossier**: one file holds the capabilities, secrets, authority grants, external bindings, schemas, functions, migrations, and self-tests for one unit of work. No multi-file OOP sprawl. The Handler (§5) projects *slices* of the dossier — registry, signatures, a single `F`-block — into the model's context on demand. The model never has to hold ten files open.
+
+**The dossier is also the skeleton.** A 2026 study of agentic navigation argues for a persistent *program skeleton* — a stable index of capabilities, boundaries and signatures — so an agent stops rediscovering the architecture every session. CIA gets this structurally rather than by maintenance: the canonical section order (§16.1) *is* the skeleton, and `#registry` plus signature folding (§13.1) is its compact projection. Both are derived from the dossier by a deterministic pass, so the skeleton cannot drift from the code — which is the failure mode of a hand-written architecture document, and the one thing a multi-file layout cannot promise.
 
 Canonical section order, which protects the cache prefix (§13): `#cap` → `#secret` → `#authority` → `#ext` → `#schema` → `F` → `M` → `T`.
 
@@ -152,10 +170,12 @@ CIA compiles **100% native AOT**; there is no interpreter in the production path
 
 | Speed | Path | Hypothesis |
 | :--- | :--- | :--- |
-| Dev (`cia check`, `cia test`) | Lexer → LL(1) parser → verifier → `-O0` codegen via TinyCC | 5–30 ms for a dossier |
-| Release (`cia build --release`) | Same frontend → LLVM IR (or clean C99) → optimized native | 0.5–5 s |
+| Dev (`cia check`, `cia test`) | Lexer → LL(1) parser → verifier → in-process Cranelift JIT (native) or Wasmtime/Winch (Wasm). No subprocess, no external linker. | 5–30 ms for a dossier |
+| Release (`cia build --release`) | Same frontend → Cranelift object emission → linked with `mold`/`wild` (Linux), `lld` (macOS/Windows) | 0.5–5 s |
 
 The frontend lowers directly to Cranelift-compatible IR with block parameters, so dev and release share one verifier. *All latencies above are design hypotheses (§22).*
+
+**Revision (superseding the TinyCC and LLVM-first paths).** An earlier draft compiled the dev path through TinyCC and the release path through LLVM IR. Both are now rejected for the inner loop: a compiler or linker subprocess costs a process spawn plus syscalls on every `cia check`, which dominates a 5 ms budget, and it puts a shell in the agent's hot path (§32.2 rule 8). Cranelift is a Rust library, accepts CIA's block-parameter IR nearly 1:1, and is one dependency for both JIT and AOT. LLVM is **deferred, not dropped**: revisit only if profiling (§22.4) shows auto-vectorisation that Cranelift cannot reach (§32.3).
 
 ### 4.2 CPU Architectures & Operating Systems
 
@@ -338,6 +358,21 @@ RECEIPT|v=1|closure=[app.cia:9f3a1c,oracles.cia:71ab02]|policy=a3f9|rt=0.3.0|bui
 
 **Completion.** The agent cannot mark a task `COMPLETE`. Only the Orchestrator can, and only when a signed `RECEIPT` covers both the agent's self-tests **and** the human-approved oracles. Agent `T`-blocks are necessary and never sufficient (§12).
 
+### 8.5.1 Attested Envelopes and Verdict Records (v0.2)
+
+The `RECEIPT|…` line above is a **display format**, not an attestation. It is a pipe-delimited string: convenient in a log, easy to re-type, and not independently checkable. §18.1 already concedes the consequence — *if the agent can invoke `cia` and read its key, it can forge anything* — and §7.3 answers it for the signing key, not for the record being signed. The v0.2 replacement keeps the line for the Handler UI and puts the authority in a signed envelope:
+
+* **Envelope** — a DSSE (Dead Simple Signing Envelope) wrapping an in-toto statement (`application/vnd.in-toto+json`). Payload is canonical bytes, signature is detached and verifiable offline, key lives off-host (§7.3).
+* **Subject** — every artifact by digest, not by filename: dossier bytes, oracle bytes, each test/mutation/fuzz/sim result, the active capability grant, the policy hash.
+* **Predicate** — the typed verification claim: `build`, `test`, `mut`, `fuzz`, `oracle`, `sim`, plus `trust=OS|POLICY` (§7.3) and the runtime version.
+* **Verdict Record** — the completion decision itself, as an artifact: it cites the envelope digest and every evidence digest, applies a **deterministic completion rule** over exactly those digests, and carries an upper time bound for the run. Re-checking the record later either reproduces the verdict or fails; it can never silently pass on altered or post-hoc evidence.
+
+**What this buys.** Replay is impossible (nonce), substitution is detectable (digests), and "the agent edited the tests and then claimed PASS" becomes a digest mismatch rather than an argument. It closes the *bookkeeping* hole only. It does not close "the agent wrote a tautological test that a human approved" — that stays with §12 oracles.
+
+**Honest status.** `draft-lemonnier-scitt-decision-provenance`, `draft-gruszka-audit-decision-receipts` and `draft-wright-verdict-record` are IETF **internet-drafts**, not standards; they expire, get renamed, and may never be ratified. CIA therefore adopts the *shape* — DSSE + in-toto is already a stable, widely implemented format — and treats the draft-specific field names as a versioned adapter behind `cia receipt verify`, pinned by draft name and date (§9.4). Do not let an expired draft become a dependency of the compiler.
+
+**Not adopted:** agent-self-attestation of behaviour, and anything that requires the agent's cooperation to be true. Every field in the envelope is computed by the Orchestrator, not supplied by the agent.
+
 ### 8.6 Scope Lock & Issue Reporting
 
 * **Write-scope lock** **[OS]**: the agent may patch only the locked files or `F`-blocks. `cia patch` refuses out-of-lock writes (`E|SCOPE_VIOLATION`); OS filesystem permissions make it real.
@@ -348,6 +383,8 @@ RECEIPT|v=1|closure=[app.cia:9f3a1c,oracles.cia:71ab02]|policy=a3f9|rt=0.3.0|bui
 ## 9. Machine Diagnostics
 
 One versioned format per output kind. Earlier drafts had two competing diagnostic tuples; this section is canonical. Formats may only change in a major version.
+
+**`CODE` is a semantic word, never a numeric shorthand.** `TYPE_MISMATCH`, not `TM` or `E42`. A numeric code is a lookup the model performs from memory on every diagnostic; the word is self-describing at zero cost, and the same rule that keeps names long (§13.3) applies to the one string the agent reads most often.
 
 ### 9.1 Diagnostics (`cia check`, `cia run`)
 
@@ -474,6 +511,15 @@ Three fields in earlier drafts let the agent supply data the wrapper then truste
 
 **Interruption governance.** Alert fatigue is the failure mode: a human who is asked every five minutes starts rubber-stamping. Batching, the three tiers, and runtime-computed `cap_diff` all serve one goal — ask rarely, and when you ask, make the answer a single click.
 
+**Static `gate` batching [POLICY, v0.2].** Pre-flight batching is temporal; this is structural. A dossier is closed-world, so the Handler can walk the call graph *before* execution and find `gate` sites that are genuinely independent: no ordering edge between them, no shared `#cap` upgrade, no data flow from one to the next. Independent gates become one decision card with one row per item, each row carrying its own runtime-computed `cap_diff` and its own `rollback`. Constraints, because this is the one place where fewer interruptions could mean less scrutiny:
+
+* Batch only within one tier (§11). A Tier-3 irreversible action never rides along with a Tier-2 default.
+* A gate whose `cap_diff` *adds* a capability is never batched — it is asked alone.
+* The human denies per row; a partial denial re-asks only the remaining rows, and the denied ones stay denied for the run.
+* If the call graph cannot prove independence, the gates stay separate. Conservative failure is the correct failure.
+
+Quasar reports −22% approval interactions overall and −52% on batchable tasks for tool-calling agents; that is a different setting and is not a measurement of CIA (§33). This proposal would add an optional `batch[]` to the `GATE` packet; §10.2 stays unchanged until it ships.
+
 ---
 
 ## 12. Supervisor Roles & Acceptance Oracles
@@ -524,20 +570,47 @@ Everything in this section is a **design hypothesis** (§22). Each item is cheap
 
 Prompt caching gives a price *discount* on cached prefix tokens, typically 50–90% depending on provider, with a minimum block size (around 1,024 tokens) and a TTL of minutes to an hour. It applies only when the prefix is byte-for-byte identical across calls. CIA maximises *hit rate*; the realised saving depends on loop tightness and must be measured.
 
+**The breakpoint rule.** Caching is exact-prefix matching from token 0: one changed byte anywhere before the breakpoint invalidates every token after it. Segment order is therefore a design decision, not an implementation detail. Segments, in ascending order of change frequency:
+
+1. **Tool definitions** — byte-identical for the whole session.
+2. **Versioned spec and opcode table** (Tier 0) — changes only at a version boundary.
+3. **Frozen dossier snapshot** — canonically ordered, deterministically formatted (§3.1, `cia fmt`).
+4. **Append-only patch deltas and the conversation so far.**
+5. **Latest diagnostic, `NEXT` packet, or `SSP` reply** — one short line at most.
+
+Everything in 1–3 must be stable enough that only a milestone boundary changes it; anything that would place a timestamp, a session ID, an unordered map key or a hostname before the breakpoint does not go in the prompt at all.
+
 * **Locked static prefix (Tier 0)**: `[Grammar & Opcode Table] + [Stdlib Signatures] + [SSP Schema]`, version-pinned. The **Supervisor Policy is not in this block** — it changes when a `GATE` is approved, and embedding it would bust the cache at exactly that moment.
 * **Canonical section order** (§3.1) and **`cia fmt`** keep the dossier byte-stable.
 * **Sparse register IDs** (§3.2): a one-line patch changes exactly one line. Sequential numbering would cascade.
 * **Append-only patching**: the dossier stays in the prefix; edits are appended as `cia patch` deltas. Never re-inject a modified file.
 * **`#registry` and signature folding are replaced atomically at milestones**, not continuously. Each replacement costs one cache miss. That cost is accepted — pretending it does not exist would be the mistake. Folding a verified `F`-block into a one-line stub is opt-in, performed at a turn boundary, only when the token saving clearly exceeds the cache cost.
 * **Short supervisor replies** (`ANS|id=12|opt=A`) add almost nothing to the context suffix.
+* **Freeze the tool schema and the sampling settings.** Editing a tool definition, or toggling a reasoning/effort setting mid-session, invalidates the cached prefix on the hosted APIs that expose those knobs. The model-facing tool surface is therefore deliberately small and byte-identical for the session — much smaller than the CLI surface in §20 — and a tool-schema change is a version event, performed at a milestone, never mid-task.
+* **Minimum prefix sizes are per-model facts.** Providers differ, and a prefix below the threshold is simply not cached. The "around 1,024" above is a placeholder to replace with measured per-deployment values, not a constant to code against.
+* **The TTL is a deadline the loop must beat.** Entries expire after minutes of inactivity, so a toolchain that compiles, tests and fuzzes in milliseconds keeps the prefix hot, while a 45-second build or a chatty turn lets it go cold. This is the strongest argument for the zero-token local plane (§14) that has nothing to do with the model.
 
 ### 13.2 Token Density
 
-* **BPE-aware lexicon**: short lowercase opcodes (`add`, `ret`, `len`, `get`) are usually single tokens in o200k / cl100k-class vocabularies; dotted forms (`arr.get`, `cast.i64`) and sigils (`@0`, `res<str,str>`) almost always split into several. The design avoids long identifiers and multi-word operators. Hypothesis: a modest per-line density gain over Python, not a transformational one. **Exact counts must be audited per tokenizer (§22.1).**
-* **No indentation semantics; one annotation**: indentation and free-form prose are a meaningful share of Python/TypeScript tokens (estimate 10–25%). CIA has flat lines and only `#why` (§3.3).
+* **BPE-aware lexicon — measured (§31.4).** Pure opcodes are 1.00–1.12 tokens across eight modern vocabularies (`add`, `br`, `ret`, `try`, `len`, `field`), which is the best result in the language. Everything else costs more: dotted forms (`net.get`, `json.parse`) are 2.00; `r0` is 2.00; `res<i64,str>` is 5.25 and `map<str,i64>` is 6.12; `llm.call` is 3.00. The old hypothesis — "a modest per-line density gain over Python" — is **false as measured**: CIA is 11.6 tokens per line against Rust's 7.9 and Python's 7.5, because the mandatory `rN:type = ` prefix costs about half of every line. See §31.4 for the full table and what it does and does not imply.
+* **No indentation semantics; one annotation**: indentation and free-form prose are a structural share of Python/TypeScript tokens. CIA has flat lines and only `#why` (§3.3). Measured (§31.4), Python still costs 7.5 tokens per line against CIA's 11.6, so whatever indentation saves, CIA's annotation prefix costs more. The audit does not decompose Python's per-line spend, so the indentation share remains unmeasured.
 * **Batteries-included opcodes**: retries, timeouts, JSONPath, RE2 regex, structured `llm.call` are single lines.
 * **Silent success**: passing checks print one short line. Verbose output only on error or `--verbose`.
+* **Short tasks do not amortise.** An agent-language project reports −25% tokens against Python on a long task but **+18% on a short one**: the fixed overhead of spec, prompt and unfamiliarity dominates when the program is small. CIA's Tier 0 prefix must stay lean (§13.1), and §22.1 must report short tasks separately instead of averaging them into a win.
 * **Versioned epochs** protect the cache when the opcode table itself changes: a v0.1 prefix and a v0.2 prefix never mix.
+
+### 13.3 Semantic Density, Not Abbreviation
+
+*Correction to §13.2, which said "the design avoids long identifiers". That was a guess. Two independent lines of evidence contradict it: this repository's own audit (§31) measures ~3% of source in opcode characters and recommends against abbreviating, and the semantic-density argument below says short names cost more than they save.*
+
+* **Two kinds of token.** *Structural* tokens — braces, semicolons, indentation, `pub`/`fn`/`export`, scaffolding, type-relaundering ceremony — carry no information about the program. *Semantic* tokens — a descriptive field name, an explicit type, a label, a `#why` line — carry information the agent needs to make a correct edit; they are an investment. **Measured correction:** the claim that CIA "has almost none" of the structural kind is false. On the five-task corpus the audit's heuristic split puts semantic content at 22–41% of tokens (an estimate, not a tokeniser fact), and roughly half of every line is the `rN:type = ` prefix. CIA's structural cost is not ceremony — it is the annotation every line is required to carry (§31.4).
+* **The rule.** Structural syntax and opcodes stay terse (§16.2, audited in §31). Names of `F` blocks, `#schema` types and fields are descriptive and have **no length cap**: `invoice_owner_id` beats `own`, `calculate_vat_adjusted_total` beats `vat`. `#why` stays (§3.3).
+* **The grammar does not change.** `IDENT` is already `[a-z][a-zA-Z0-9_]*` (§16.1). This is a naming policy **[POLICY]**, not a syntax change, and `cia fmt` never renames.
+* **Why it is cheap to allow.** A long name costs one or two extra tokens per occurrence and buys the patching agent the correct referent on every read. A wrong referent costs a retry — hundreds of tokens for a ten-token saving. Distinctive names also help the cache (§13.1): a patch changes one line, and the line is identifiable.
+* **The cache economics, which decide the argument.** In a warm session the extra tokens are *cached input* (roughly 10–15% of full rate), while the tokens saved are reasoning and output tokens (roughly full rate, and typically several times the input price). Two extra cached tokens to avoid thirty uncached ones is not a close call. The one thing that really destroys the economics is mutating the prefix — not adding a word to it.
+* **Where terseness still wins.** Registers stay `rN` (positional and mechanical, not names). Labels stay short and local. Opcodes stay as §16.2 defines them. Diagnostic `CODE`s stay words, never numeric shorthand (§9).
+* **The model tier matters.** The Assembler (§15.1) is the weak or local model with the least spare reasoning budget. A name that costs it nothing to read and saves it a guess is worth more, not less, than the same name for the Architect — which is the opposite of the intuition that terseness helps small models.
+* **Do not over-read the evidence.** The semantic-density paper's controlled experiment is on *log formats*, not code generation: compressing a human-readable log line into a symbolic form cut input tokens **17%** and raised total session cost **67%**, because the burden moved into the model's reasoning phase. That mechanism transfers plausibly to identifiers but has not been measured on code, and Vera (§2.3) reports the opposite extreme — no names at all — working well on its own benchmark. This subsection is therefore a hypothesis with a stated direction, decided by the naming ablation in §22.6, not a measured result.
 
 ---
 
@@ -551,6 +624,8 @@ The local toolchain does work that would otherwise cost model calls.
 | `cia check` | Types, SSA, `#cap`, taint, secrets, auth. | $0$ |
 | `cia test --mutate` | Runs the suite against every mutant, classifies. | $0$ |
 | `cia fuzz` | 50k inputs, minimized seed on failure. | $0$ |
+| `cia sim --seed <u64> --runs N` | Deterministic simulation: virtual clock, RNG, HTTP latency/timeouts/drops, DB busy locks, `spawn`/`join` scheduling, from one seed. Same seed ⇒ same failure, at zero model cost (§30.9). | $0$ |
+| `cia check --stream` | Checks each line as it is produced and stops at the first *final* error, handing back the last clean checkpoint line (§32.5). | $0$ |
 | `cia query --vault` | Searches the Verified Function Vault for a reusable pure block. | $0$ |
 | `cia estimate` | Projects token and cost bounds before a task. | $0$ |
 
@@ -593,6 +668,8 @@ Flat SSA with explicit types makes every dependency **local and greppable** — 
 * **What it guarantees**: zero *parse* errors — on self-hosted open-weight models with a grammar-enabled sampler (`llguidance`, XGrammar, GBNF-style masks over §16.1).
 * **What it does not**: single-assignment, use-before-def, type agreement, label arity, `auth<Role>` provenance are context-sensitive. No CFG mask can enforce them. Those still fail at `cia check` and enter the repair loop.
 * **Where it is unavailable**: hosted APIs generally do not expose the sampler. The Architect and any hosted Assembler get no GCD benefit.
+* **What a partial constrainer does**: it *hurts*. June 2026 work reports that a constrainer that is misaligned with the target language, or incomplete over it, produces worse output than unconstrained decoding: the mask shifts the distribution and the model spends its probability mass on grammatical nonsense instead of on the intent. A mask is net-positive only when it is sound *and* complete over the language it claims to enforce.
+* **Why that applies directly to CIA**: CIA's remaining error classes are context-sensitive — single assignment, block-parameter arity, use-before-def, `#cap` reconciliation. A line-level CFG mask cannot express any of them, so a "CIA mask" built today is the incomplete-constrainer case by construction. That is the technical reason for the deferral, independent of the security reason in §30.1.
 
 ### 15.4 IR-Like Syntax Is a Hypothesis
 
@@ -945,6 +1022,7 @@ T verify_sum_ok
 * **GCD unavailable on hosted models.** The Architect gets no syntax guarantee.
 * **Oracle disputes serialise.** A human must adjudicate `DISPUTE`; the Assembler waits.
 * **Constant mocks make tests false-green.** Mitigated by the lambda form and by non-vacuity; not eliminated for self-tests. Oracles do not use mocks at all.
+* **CIA is 38% larger than idiomatic Rust on the measured corpus (§31.4).** 5236 vs 3793 tokens over five tasks, 0/5 won, consistent across eight vocabularies. The design's compactness claim is contradicted by measurement, and the fallback thesis — fewer retries, free local verification, cache economics — is not yet measured at all.
 * **The TCB is small but real.** Verifier, allocator, runtime shim. Fuzz them as hard as the applications.
 
 ### 18.3 Open Design Items
@@ -955,6 +1033,9 @@ T verify_sum_ok
 * Whether signature folding should ever be automatic.
 * A `Lambda` grammar for `#mock` that is expressive enough without becoming a second language.
 * Whether `ui.*` should be in v0.1 at all, or deferred to v0.2.
+* Whether termination checking (§30.6) is enforceable in v0.1 without a measurable retry cost, and whether `#diverge` should be an effect or a directive.
+* Whether the contract-lowering audit (§30.8) can be exact on Cranelift and on the direct Wasm emitter, or needs a backend-obliged side table.
+* Whether `gate` batching (§11) can be proven independent from the call graph alone, or needs a data-flow witness.
 
 ---
 
@@ -979,6 +1060,8 @@ Planned as a single standalone binary. Nothing exists yet.
 | `cia test <file>` | 2 | Run `T`-blocks with mocks; non-vacuity; effect-boundary coverage. Emits §9.3. |
 | `cia test --mutate <file>` | 5 | Mutation testing with quarantine list. |
 | `cia fuzz <file>` | 5 | Type-directed fuzzing with seed minimization. |
+| `cia sim --seed <u64> --runs N` | 4 | Deterministic simulation: virtual time, RNG, network/lock faults, replay by seed. |
+| `cia check --stream` | 3 | Line-boundary incremental checking; emits the last clean checkpoint for mid-generation repair. |
 | `cia run <file>` | 2 | Execute under deterministic limits. |
 | `cia replay <trace.bin>` | 5 | Deterministic replay of a recorded Effect Trace. |
 | `cia patch <file> --line N "…"` | 1 | Atomic line replacement, then `cia check`. Refuses out-of-lock writes. |
@@ -1025,6 +1108,11 @@ This document merges four sources. Where they disagreed, this is what won and wh
 | C target | production | inspection | Tier 2 FFI | **Gated escape hatch** | Leaves sandbox. |
 | `DISPUTE` packet | — | proposed | — | **Adopted** | Fix I. |
 | Numbers | asserted | hypotheses | asserted | **Hypotheses, with §22 to measure** | Fix I. |
+| Identifiers | — | short | short | **Structural syntax and opcodes terse; names descriptive, no cap** | §13.2 guessed the opposite; §31 measured it, §13.3 corrects it. |
+| GCD | "zero syntax errors" | "mathematically zero" | "mathematically zero" | **Parked; a partial mask is measured to make output worse** | §15.3, §30.1. |
+| Dev codegen | TinyCC subprocess | TinyCC | TinyCC | **In-process Cranelift JIT / Winch** | No subprocess or linker in the inner loop (§4.1, §32.2). |
+| Release codegen | LLVM | LLVM | LLVM/C99 | **Cranelift object + `mold`/`wild`; LLVM deferred** | One backend, one bug surface (§32.3). |
+| Receipt | — | plaintext | toolchain-signed plaintext | **`RECEIPT\|…` display + DSSE/in-toto envelope + Verdict Record** | Closes Blocker #1 (§8.5.1). |
 
 **Preserved from v5 unchanged in substance:** single-file dossier (§3.1), formal grammar (§16.1), opcode table (§16.2), three security types (§6.2), `T#sec` / `O#sec`, `cia fuzz`, `cia replay`, `M`-blocks, `#ext` three-tier interop, `.cia.ledger`, Function Vault, Best-of-N, `cia fix`, Handler / `cia ui`, `opt<T>`, `#authority`, `#secret`, domain-bound secrets.
 
@@ -1055,6 +1143,22 @@ Measure `cia check`, `cia test --mutate`, `cia fuzz` on a 10 MB dossier. Replace
 ### 22.5 The One Question
 
 Everything above serves one question: *do LLMs write and patch flat-SSA CIA with fewer tokens and fewer retries than Rust or Python?* If the answer is no, the architecture is still useful — but the thesis needs rework before anything past Phase 3 is built.
+
+**Half of that question now has an answer, and it is no.** On five tasks CIA costs 38% more tokens than Rust and 94% more than Python, across eight vocabularies (§31.4). That kills the *compactness* half of the thesis but says nothing about retries, which is the other half and the one that matters more. The Step-4 trial is now the load-bearing experiment, not a confirmation run.
+
+### 22.6 Naming Ablation (decides §13.3)
+
+Two peer projects point in opposite directions: Vera removes names entirely and reports strong results; the semantic-density argument says names are an investment (§2.3). Neither measured CIA, so run the experiment rather than pick a side.
+
+* **Material.** Ten representative tasks, each dossier written twice from the same semantics: descriptive names (`calculate_vat_adjusted_total`, `invoice_owner_id`) and aggressive abbreviations (`vat`, `own`). Both parse; both verify; only `IDENT` spelling differs.
+* **Protocol.** The §22.2 weak-model study, unchanged: same tasks, same models, pass@1 / tokens to first green / retry count, plus the class of error the agent then makes when *patching* the file — the case where a short name finally costs a wrong referent.
+* **Report the cost breakdown, not one number.** Input, cached input, reasoning and output tokens separately. The published 17%/67% result (§13.3) is a *composition* effect: input fell, cost rose, because the burden moved into reasoning. A single "tokens" figure would hide exactly the thing being tested.
+* **Outcome.** If abbreviation wins on total session cost, §13.3 is wrong and the policy reverses. If it is neutral or worse, descriptive names stay. Neutral counts as a win for descriptive names: readability for the Supervisor is then free.
+* **Cost.** A rename of existing fixtures and one study run. This is the cheapest experiment in §22 and the only one that can settle the question.
+
+### 22.7 Termination-Check Retry Cost (decides §30.6)
+
+Before enabling `decreases` by default, measure the share of weak-model retries attributed to `NO_DECREASE` on the same ten tasks. A conservative check that prevents one runaway loop but generates fifteen retries is a net loss; the same check that generates two is a bargain. Report both the share and the loops it caught.
 
 ---
 
@@ -1479,6 +1583,7 @@ The FDD describes CIA's behavior in most cases. This table fills the gaps — th
 | f64 NaN in eq/ne | eq NaN NaN -> **true**. ne NaN NaN -> **false**. NaN in lt/le/gt/ge -> **false**. | IEEE-754 total ordering for eq/ne; unordered for comparisons. Consistent across all backends. |
 | f64 -0.0 in eq/ne | -0.0 == 0.0 -> **true**. -0.0 != 0.0 -> **false**. | IEEE-754 requires this. |
 | f64 -0.0 in lt/le/gt/ge | -0.0 < 0.0 -> **false**. -0.0 > 0.0 -> **false**. | Same as IEEE-754. |
+| f64 NaN bit pattern | **Canonical.** Every NaN-producing operation yields the one canonical quiet-NaN pattern; a backend must not preserve host-specific payloads. | x86-64, AArch64 and Wasm then agree bit-for-bit, which §8.5.1 digests and `cia diff --hash` depend on. Emulating x86 NaN payload rules on ARM costs a branch on every float op for a bit nobody reads. |
 
 ### 28.2 Strings and Bytes
 
@@ -1523,7 +1628,7 @@ This distinction is enforced at the type level: div returns res<i64,str> (recove
 
 ## 29. Tokenizer Benchmark Protocol
 
-Every token and cache claim in the FDD is a hypothesis. This section defines the experiment that replaces them with measurements.
+Every token and cache claim in the FDD is a hypothesis. This section defines the experiment that replaces them with measurements. **Status:** the token-counting half has been executed on five tasks and eight vocabularies; results, and the fact that they falsify the compactness claim, are in §31.4. The agent-trial half (§29.5) has not been run.
 
 ### 29.1 Hypothesis Under Test
 
@@ -1603,7 +1708,16 @@ Everything in this section is a genuine multiplier and none of it should be buil
 
 **Why it is parked.** It is a model-layer optimisation. It cannot tell you whether LLMs write *better* CIA than Rust; it only removes one error class on one class of model. Measure the thesis first.
 
-**The security note that changes its priority.** June 2026 research demonstrated that GCD can bypass a model's refusal alignment: by constraining the grammar, an attacker can steer a model into emitting harmful code it would otherwise decline to write. For CIA this cuts both ways. It means GCD is *not* a safety mechanism and must never be treated as one. It also means the out-of-band capability sandbox (§7, §23) is more critical than before: if the sampler can be made to emit anything grammatical, the only thing standing between that output and real harm is `#cap` ∩ policy, the OS boundary, and human oracles. **Revisit when:** Phase 8, after the weak-model study shows whether syntax errors are actually a meaningful share of retries.
+**The evidence, stated precisely.** The jailbreak paper (`arXiv:2606.11817`) attacks *attacker-supplied* grammars, so CIA's fixed grammar narrows that surface — but does not remove it: a fixed code grammar still excludes natural-language refusals from the continuation set. The load-bearing paper for *design* is the degradation result (`arXiv:2606.21619`): misaligned or incomplete constraining produces worse code than unconstrained decoding, and a CIA mask on day one would be exactly that case (§15.3).
+
+**Preconditions before it is reconsidered** — all four are required, not a menu:
+
+1. The mask is sound *and* complete over §16.1 and over the type/SSA environment, i.e. it can express single assignment, block-parameter arity and use-before-def.
+2. The weak-model study (§22.2) shows parse errors are a material share of retries. At 2% of retries this is not worth a dependency.
+3. It demonstrably beats `cia check` + `hint=` repair on **tokens to green**, not merely on first-token validity.
+4. Code-modality refusal alignment is provided, or the deployment never exposes the model to untrusted goals. CIA does not depend on refusal alignment — the sandbox carries that load — but a deployment that does must add it.
+
+**Revisit when:** after Phase 8, and only if preconditions 1–3 hold.
 
 ### 30.2 Verified Function Vault
 
@@ -1629,7 +1743,61 @@ Everything in this section is a genuine multiplier and none of it should be buil
 
 **Why it is parked.** It is the natural home for the Architect/Assembler split and the Function Vault ranking signal, and it is where CIA's token economics turn into an invoice. But it is infrastructure, not evidence. Pair it with the Vault and Mutation Quarantine as the v0.2+ package once §29 has numbers.
 
-### 30.6 Why "Parked" Is Not "Dropped"
+### 30.6 Termination Discipline (`decreases` / `#diverge`)
+
+**What it is.** A static obligation on every backward branch: it must show that some measure decreases, or the enclosing `F` block must declare that it may not return.
+
+**Why it matters here.** `jmp` and `br` back edges are unbounded. The only thing that stops a runaway loop today is the runtime's `--max-ops` fuel, which means the agent discovers the bug as `LIMIT_OPS` **after** paying for the entire generation (§28.4) — and the trip is a trap, so `try` cannot handle it as a recoverable error path. A fuel ceiling is a backstop, not a verification result.
+
+**Sketch of the language delta.** One optional trailing clause on a backward `br`/`jmp`, and one opt-out directive:
+
+```text
+@loop(r3:i64):
+  r9:bool = gt r3 0
+  br r9 @body @exit   decreases r3
+```
+
+The checker needs no theorem prover: the decreased operand must be an integer block parameter, and the value passed on the back edge must be provably smaller (a `sub` by a positive constant, or a value derived from a strict subterm). Anything unprovable is an error with a `hint=`, never a warning — and the message must name both escapes: add the clause, or declare `#diverge` on the `F` block.
+
+**Why the opt-out is mandatory.** A server loop, an event pump, and a Supervisor that waits forever are all legitimate. Without `#diverge` the check rejects correct programs and the agent learns to game it. With `#diverge`, non-termination becomes a **declared property**: it appears in the receipt, it is visible in review, and the Function Vault can require its absence for pure blocks.
+
+**The risk, stated first.** This is the rare feature that can *cause* retries rather than prevent them: a conservative checker on a weak model is a new error class. Measure the share of retries attributed to `E|NO_DECREASE` (proposed code — §9.5 is untouched until it ships) before enabling it by default. Enforced from v0.2; v0.1 dossiers get `W|NO_DECREASE`. Precedent: Vera v0.2 made exactly this move.
+
+### 30.7 Optional SMT Contracts with Strength Certification
+
+**What it is.** `req` / `ens` clauses on selected `F` blocks, discharged by Z3 or cvc5, with an automated check that the contract is neither vacuous nor weak.
+
+**Scope, deliberately narrow.** Optional, and only on blocks that carry business consequence — billing, entitlements, authorization. Never mandatory: a mandatory contract on every function multiplies the Assembler's failure surface and buys nothing on a JSON transform.
+
+**Decidable fragment only.** Expressions range over parameters, constants and `#schema` fields — no I/O, no loops, nothing on strings beyond equality and prefix. That keeps every query in a QF_LIA-class fragment the solver answers in milliseconds. Three verdicts, and `UNKNOWN` is not a pass: it downgrades the receipt predicate to `smt=UNKNOWN` (§8.5.1) rather than failing the build.
+
+**The reward-hack this invites, and the counter.** An agent that can write the contract can write `req: false`, or a postcondition so weak that `ret 0` satisfies it. A proof of a vacuous specification certifies nothing. Three checks therefore accompany every proof:
+
+1. **Non-vacuity** — the precondition must be satisfiable (the solver must produce a model). `req: false` dies here.
+2. **Strength** — mutate the body with the existing mutation engine (§8.2) and require the postcondition to *reject* every mutant. A postcondition that survives mutants is decoration.
+3. **Certificates** — where strength cannot be certified, emit a weakness certificate instead: an alternative implementation that also verifies, plus a witness input where the two disagree (the DafnyCert pattern). The certificate is checkable by the Orchestrator, not by the agent.
+
+**Why parked.** Contracts are a v0.3+ multiplier on a verifier that does not exist yet, and the strength machinery is only meaningful once mutation testing (§8.2) is trustworthy.
+
+### 30.8 Contract-Lowering Audit (no silently dropped checks)
+
+**What it is.** A verifier mode that proves every declared guard, contract and type invariant ends in exactly one of three states: statically discharged, present as an emitted runtime check in the compiled artifact, or explicitly exempted and recorded.
+
+**The failure it prevents.** A front end reports `ens` as proven while codegen drops the check, or an `arr.get` bounds check vanishes in a fast path. No test suite catches this by construction: the cases that would have tripped the check are the ones nobody wrote. It is the highest-severity bug class for a compiler whose entire claim is that the agent can trust the verifier — and it is the class Wasmtime has hit in production (§32.2).
+
+**How.** The required-check set is derived from the source (a set, not a heuristic); the emitted set is recovered from the artifact (a trap-site scan, or a side table the backend is obliged to produce). Set difference = dropped check. Zero LLM tokens, no solver, runs in CI on every commit. Precedent: Vera's `vera verify` audits exactly this against the compiled Wasm module and flags unlowerable postconditions.
+
+### 30.9 Deterministic Simulation Runner (`cia sim`)
+
+**What it is.** A single-binary simulation harness built into the host runtime: `cia sim --seed <u64> --runs 5000`. Every non-deterministic source CIA can reach is replaced by a model driven by one seed — virtual clock, RNG, HTTP latency/timeout/drop, DB busy and contention, filesystem faults, and the `spawn`/`join` schedule (a seeded choice at each yield point).
+
+**Why CIA can do this and Python cannot.** The fault model is *complete*: `#cap` is the only route to the outside world, so there is no unmodelled nondeterminism left to leak in. A flaky Python traceback is a story; a `cia sim` traceback is a seed that replays bit-identically. `cia replay` already replays a recorded trace (§20); `cia sim` generates the trace that exposes the bug.
+
+**The honest limit.** It finds *logic* bugs under failure and scheduling assumptions — duplicated work after a timeout, partial writes, lock-contention ordering. It finds no races, because CIA has no shared mutable state (§3.4) and therefore no data races: that class is gone, not simulated. It says nothing about real hardware timing.
+
+**Why parked anyway.** It is a host feature, not a compiler feature, and it is worth far more once real dossiers contain retry and timeout logic. Industry practice (Polar Signals, TestFlows) argues for it; that is practice, not evidence about CIA (§33).
+
+### 30.10 Why "Parked" Is Not "Dropped"
 
 Each of these was proposed for a reason. The discipline this section enforces is sequencing, not scope reduction: nothing here blocks the one experiment the whole design rests on. If §29 shows CIA beats Rust on tokens or retries, every item above becomes cheaper to justify. If it does not, none of them would have saved the thesis.
 
@@ -1675,3 +1843,176 @@ Three findings, in order of leverage:
 3. **Indentation (6.3%) is already cosmetic.** CIA has no indentation semantics. The two-space indent in examples exists only so humans can read the spec; a writer agent could emit zero-indent output and save those 780 characters immediately. That is a `cia fmt` flag, not a language change.
 
 **Status.** This is the first measured number in the document. It is derived from the repository's own corpus, not from the §29 benchmark, which is the real test. It should be re-run after the corpus grows, and the char-based figures should be replaced with token counts once the four tokenizers have been run.
+
+### 31.4 Cross-Vocabulary Token Audit (measured, November 2026)
+
+The first real measurement of the thesis, on eight BPE vocabularies with `tiktoken` v5: `o200k_base`, `cl100k_base`, `deepseek_v4`, `kimi_k3`, `glm5`, `qwen3_5`, `llama4`, `mistral_v15`. Corpus: five tasks (concurrency + SQLite, CRUD with validation, RBAC/IDOR, retry/backoff, JSON aggregate + Wasm call), each implemented in CIA, Rust and Python under the parity rules of `benchmarks/SPEC_EQUIVALENCE.md`.
+
+| Task | CIA | Rust | Python | CIA vs Rust |
+| :--- | ---: | ---: | ---: | ---: |
+| 01 price-drop poller | 1819 | 1354 | 838 | +34.3% |
+| 02 sqlite invoice CRUD | 977 | 768 | 563 | +27.2% |
+| 03 RBAC auth guard | 833 | 768 | 541 | +8.5% |
+| 04 HTTP retry backoff | 831 | 465 | 376 | +78.7% |
+| 05 JSON filter/aggregate | 776 | 438 | 381 | +77.2% |
+| **Total (`o200k_base`)** | **5236** | **3793** | **2699** | **+38.0%** |
+
+The eight-vocabulary means give the same answer (+37.1% vs Rust), so this is not an artefact of one tokenizer. Tokens per non-empty line: **CIA 11.6, Rust 7.9, Python 7.5.**
+
+**Verdict: the token-compactness claim fails on this corpus.** CIA wins 0/5 tasks against idiomatic Rust and costs roughly double Python. The audit's own pass/tune/rethink gate — pass requires beating Rust on at least 4 of 5 tasks — classifies this as `RETHINK`, and §22.5 already says what that means: the thesis must be relocated, not defended.
+
+**Where the tokens actually are.** Not the opcodes. Pure control and compute opcodes average **1.12 tokens** across the eight vocabularies: `add`, `br`, `ret`, `try`, `need`, `len`, `field` are all 1.00. The cost is structural and per-line:
+
+| Construct | Tokens (8-vocab avg) | Note |
+| :--- | ---: | :--- |
+| `res<i64,str>` | 5.25 | splits `res`, `<i`, `64`, `,str`, `>` — the single most frequent costly atom |
+| `map<str,i64>` | 6.12 | worst type constructor measured |
+| `tainted<str>` | 5.00 | `ta`+`inted` |
+| `arr<i64>` | 4.12 | |
+| `opt<str>` | 4.00 | |
+| `r0` / `r201` | 2.00 / 2.25 | every register costs two tokens |
+| `_:unit = ` | 4.00 | on every discarded effect |
+| `llm.call` | 3.00 | splits `ll`+`m`+`.call` |
+| `auth.claims` | 3.25 | splits `auth`+`.claim`+`s` |
+| `!diverge` | 3.38 | splits `!`+`div`+`erge` |
+| `net.get`, `json.parse`, `db.exec` | 2.00 | dotted forms always split at the dot |
+
+Every line of CIA begins with `rN:type = `, and a measured assignment line is 11.25 tokens against a right-hand side of 5–7, so **roughly half of a typical line is the annotation prefix**. 187 of the corpus's 450 non-empty lines are typed assignments.
+
+**The A/B variants do not rescue it.** The audit tested syntax alternatives; the winners are small and the losers are instructive:
+
+| Change | Delta per occurrence | Assessment |
+| :--- | ---: | :--- |
+| `res<i64,str>` → `i64!str` | −1.12 | worth taking |
+| `opt<T>` → `T?` | −2.00 | worth taking |
+| `arr<T>` → `[T]` | −1.00 | worth taking |
+| `_:unit = ` → `_ = ` | −1.25 | worth taking |
+| `  rN:T = ` → `  rN:T=` | −0.38 | cosmetic, free |
+| `net.get` → `get`, `arr.get` → `idx` | −1.00 each | conflicts with §31.3 and §15.4 (LLVM-IR familiarity) |
+| `res(T,E)` | 0.00 | no benefit |
+| `br cond a b` → `br_lt …` | **+3.12** | fusion is worse than composition |
+
+Applying every winner to the corpus saves about **209 tokens — 4.0%** (§31.4 counts `res<` 83×, `opt<` 8×, `arr<` 14×, `_ :unit` 12×, 187 spacing edits). Four percent does not close a 38% gap, and it is smaller than the variance between two competent authors. **Syntax tuning is not the lever.**
+
+**Why the number is an upper bound on CIA's verbosity, not a verdict on the language.** Three biases push against CIA in this corpus, and one pushes for it:
+
+* The `.cia` files are hand-authored against a draft grammar with no compiler and no style guide, so they wrap every `ret` in a fresh `ok`/`err` register and use a temporary for every intermediate. A verifying compiler with a published idiom would not require that, and no `cia fix` pass has ever run over them.
+* CIA carries `#cap`, `#ext`, `#authority` and `#schema` inside the measured file; Rust and Python exclude `Cargo.toml` and requirements, and enforce none of it.
+* Claude and Gemini publish no offline vocabulary; `o200k_base` is a proxy for both.
+* In CIA's favour: no optimizer or common-subexpression elimination exists yet, so repeated boilerplate that a compiler would erase is still counted.
+
+**What follows, concretely.** Three conclusions the document now has to live with:
+
+1. **The compactness thesis is false as stated** (§0, §22.5). CIA is a *larger* source language than Rust on realistic tasks. Anything that claims otherwise is now contradicted by a measurement.
+2. **The cost is the mandatory typed prefix and 2-token handles, not the opcode table.** So §31.3's conclusion ("optimise types, not opcodes") is confirmed and sharpened: the reducible mass is `rN:type = ` on every line and the angle-bracket type syntax, not `add` versus `ad`.
+3. **The remaining thesis is the one in §22.5's fallback:** fewer retries, zero-token local verification, and cache economics. That is exactly what the Step-4 trial measures and exactly what has *not* been measured. The audit's cache model (its §4) is an **analytical projection**, not a measurement: its 52–72% cost reduction comes from assumptions it chose — four full-file re-reads and 1,200 fresh input tokens per turn for Rust — and substituting a fairer assumption would shrink it. Do not quote that number as evidence.
+
+**Reproduction.** The harness is `cia-step1-tokenizer-audit` (Rust, one dependency: `tiktoken = "5"`), run with `cargo run --release`; it writes `results/audit_report.md` and `results/audit_results.json`. It is not in this repository yet; adding it under `benches/token-audit/` would make §31.4 reproducible from a clean checkout, which it currently is not.
+
+---
+
+## 32. Compiler Engineering Constraints
+
+§27 says *what* to build and in what order. This section says how to build it without re-learning failures the field has already paid for. Every item names the bug it prevents, because a rule nobody can trace to a real failure gets deleted by the next contributor.
+
+### 32.1 Flat CFG SSA is the mainstream choice now
+
+V8 replaced its decade-old Sea-of-Nodes IR (TurboFan) with Turboshaft, a basic-block CFG SSA with block parameters, reporting roughly 2× faster compilation, 3–7× fewer L1 cache misses, and one load-elimination pass up to 190× faster. The motivating bug class was effect ordering: re-scheduling floating nodes back into linear code *after* optimising them was a recurring source of correctness and security defects.
+
+CIA's §3.2 form is the same shape for the same reasons. **Rule:** never adopt a Sea-of-Nodes or node-per-operation graph for effectful code. Effectful operations (`net.*`, `fs.*`, `db.*`, `gate`, `spawn`) stay anchored in their basic block and are never re-associated; only pure operations may be rewritten.
+
+### 32.2 Ten rules, each traceable to a real bug
+
+| # | Rule | Failure it prevents |
+| :--- | :--- | :--- |
+| 1 | **Full-width checked `u32` handles** for instructions, blocks and types. Never bit-pack an ID into a 20- or 24-bit field. | A packed index truncating at scale: the wrong type handle reaches codegen, the program miscompiles, and no diagnostic fires. Wasmtime shipped this class and fixed it by moving to checked `u32` with explicit ceilings. |
+| 2 | **Hot/cold split.** Spans, line/column and `#why` live in parallel cold tables; the instruction record never carries them. | Metadata changing optimisation behaviour (GHC's profiling ticks broke common-block elimination) and L1 pressure from data the hot loop never reads. |
+| 3 | **Iterative traversals only.** Parser, dominator, verifier and optimiser use explicit `Vec` worklists; no call-stack recursion. | Stack exhaustion on a large dossier — in a verifier that is a crash instead of a rejected input. Mesa hit exactly this on musl's small thread stacks. |
+| 4 | **IR lint after every pass** in debug and CI: re-check SSA, types, terminator shape. | Miscompiles attributed to the wrong pass, which is why GHC's `Core Lint` exists. |
+| 5 | **Dense `BitVec` liveness and dominance**, indexed by register ID — not hash sets or trees. | Allocation churn in the hottest passes, where GHC measured a large win from the same change. |
+| 6 | **Deterministic output.** Same input ⇒ bit-identical artifact and byte-identical diagnostics regardless of thread count: per-thread diagnostics merged in span order, fixed emission order. | `cia diff --hash`, reproduction and receipt digests silently depending on how many cores were free. |
+| 7 | **No subprocess in the inner loop.** `cia check`, `cia test` and `cia fuzz` never spawn a compiler, assembler or linker. | Latency that dwarfs a 5 ms budget, and a shell sitting in the agent's hot path (§23.4's rule, applied to the toolchain itself). |
+| 8 | **One IR from parse to lowering.** No CST → AST → HIR → MIR ladder. | The whole "this pass forgot the new node" class, plus thousands of lines of representation code. |
+| 9 | **Every rewrite rule is checked** before it ships: SMT-proved where the rule is arithmetic (§32.7), property-fuzzed otherwise. | Hand-written algebraic rewrites that break signed edge cases — the Mesa `nir_opt_algebraic` class. |
+| 10 | **No query engine.** No Salsa-style incremental database until an interactive editor exists. | Lock contention and cycle handling in a compiler no human types into; per-function content hashing plus skipping unchanged `F` blocks already gives instant incremental verification. |
+
+### 32.3 Backend and linker choice
+
+| Backend | Compile speed | Code quality | Role in `ciac` |
+| :--- | :--- | :--- | :--- |
+| **Cranelift** (native Rust library) | fast | ~80–85% of LLVM `-O2` | **Primary**, for both JIT and AOT |
+| **Direct Wasm emitter** (WASI 0.3) | under 1 ms | portable | **Primary portable target**; the sandbox *is* the security model (§7) |
+| Wasmtime + Winch | single-pass | baseline | `cia test` / `cia fuzz` under the sandbox, in-process |
+| TPDE | 10–20× faster than `-O0` | baseline ±9% | Reference only — C++, x86-64/AArch64 only |
+| QBE | very fast | ~70% of `-O2` | Rejected: external process, no SIMD, no Windows |
+| Copy-and-patch | ~100× faster than `-O0` | baseline | Rejected: per-target stencil maintenance |
+| LLVM | 20–50 ms per file | gold standard | **Deferred** to v1.0+, only if §22.4 shows a Cranelift-bound bottleneck |
+
+Two rules follow, and both are already reflected in §4.1:
+
+* **One optimising backend.** Cranelift for dev and release. Maintaining Cranelift-for-dev plus LLVM-for-release doubles the miscompilation surface and the test matrix, for a code-quality delta that nobody has measured to matter on CIA workloads. If the release artifact is a Wasm component, the same backend serves both.
+* **The linker appears only in `cia build --release`.** `mold` or `wild` on Linux, embedded `lld` on macOS and Windows. `mold`'s parallelism is well documented, but a linker is a per-build cost, never a per-check cost.
+
+### 32.4 What source-is-IR actually buys
+
+The wins below are properties of the language, not optimisations bolted onto a backend. They are the real counter-argument to "CIA is just terse Rust".
+
+* **Alias freedom without alias analysis.** No raw pointers, no shared mutable state, no mutable globals (§2.2, §3.4), so every arena buffer is provably disjoint. `noalias` can be asserted on every parameter and arena slice with no interprocedural analysis — which is where C and C++ compilers spend their time.
+* **Static last-use in-place mutation.** Flat SSA means every register has one definition, so a backward bitset scan over a block decides whether this use is the last. A proven last use lowers the pure functional update (`arr.push`, `map.set`) to a destructive in-place write in the task arena. Languages that keep immutability in the source pay a reference count for the same result; CIA can prove it instead of checking it.
+* **Closed-world layout.** A dossier is the whole program: field reordering and dead-field stripping are safe (no `offsetof` escapes unless it crosses `#ext c`), `arr<Item>` over a loop that only reads `Item.price` can be laid out structure-of-arrays, and a dossier without `#cap net` links no TLS driver at all.
+* **Zero frontend recovery.** No macro expansion, no type inference, no borrow checking, no `mem2reg`: the source already *is* typed SSA. Four heavy stages that exist in other languages solely to recover facts CIA states outright.
+
+**Two caveats.** Layout transforms must be switchable (`--no-layout-opt`) so a debugging session sees the source's own structure, and they must never change float bit patterns (§28.1) or move a trap site the audit expects (§30.8).
+
+### 32.5 Streaming checkpoints are nearly free here
+
+Trellis retrofitted streaming compiler feedback onto Clang and `tsc` and reports up to +13% compilation rate and +11% test pass rate at comparable token consumption. In CIA the checkpoint is nearly trivial: a newline is a semantic boundary, and the checkpoint is two integers — instruction count and symbol-table watermark. Diagnostics are *final* on the line that causes them, because use-before-def and implicit typing are forbidden (§16.1, §3.2). So `cia check --stream` can stop at line 6 instead of paying for forty more doomed lines, and rollback is a truncation to the line-5 checkpoint.
+
+The external percentages are not CIA's percentages, and this section does not adopt them. The reason to build it is different: in a line-oriented language the feature is a few hundred lines of code, so any measured gain is nearly free. Separately, feeding compiler diagnostics back into a model has been measured at −75% syntax errors and −87% undefined references; `cia check` already captures the cheap half of that by refusing to spend tokens on output it is about to reject.
+
+### 32.6 Division of labour with the model
+
+ACCLAIM reports up to 1.25× over LLVM `-O3` by pairing a model with a compiler at different abstraction levels: the model proposes an algorithmic restructure (an O(n) loop replaced by closed-form arithmetic), and the compiler performs the mechanical lowering, register allocation, scheduling and vectorisation. Neither alone reaches that.
+
+CIA's §14.1 self-optimization loop already has the acceptance rule that keeps this honest: a proposed hot-block rewrite must pass `cia test --mutate` and `cia fuzz` and beat the recorded benchmark, or it is discarded and the ledger records the failure. What the model can do that the compiler cannot is worth paying for; what the compiler does better is worth zero tokens.
+
+### 32.7 The compiler is the TCB, so verify the compiler
+
+Humans do not review `.cia`, so correctness rests on the verifier and the backend. That makes a compiler bug a security bug, and it makes "trust the compiler" a claim that needs evidence rather than confidence.
+
+* **Express every rewrite and lowering rule in a small typed rule language** (the ISLE pattern) and SMT-check the rules themselves with cvc5 or z3, caching proofs in CI. Arrival (OOPSLA 2025) reports rule chaining cutting hand-written specs by 2.6× and catching a real signed-division overflow in Cranelift in seconds.
+* **The claim is affordable only because the surface is small.** 45 opcodes, no undefined behaviour, no pointer provenance. "Verify the TCB" is not achievable for LLVM and is achievable for `ciac`; that is the point of the language's constraints.
+* **Differential testing across three executions** — interpreter, Wasm and native — on the same dossier. Any disagreement is a bug in one of them, and it is found without a model in the loop.
+* **§30.8 is the runtime half of the same argument:** the audit proves the emitted checks exist; this subsection proves the transforms between them preserve meaning.
+
+---
+
+## 33. Research Inputs & Verification
+
+This document leans on external work of uneven quality, so each source carries its confidence explicitly. The rule: **nothing may cite a number it has not measured or labelled as reported.** Where a claim is load-bearing for a design decision, say which one.
+
+| Source | Status | Used in |
+| :--- | :--- | :--- |
+| Vera (`aallan/vera`, veralang.dev) | Project verified to exist and match the description; benchmark numbers are self-reported | §2.3, §30.6, §30.8 |
+| Quasar (`arXiv:2506.12202`, v2 Aug 2026) | Abstract verified; the 16%/42% runtime and 22%/52% approval figures are the authors' | §2.3, §11 |
+| Trellis (`arXiv:2605.15238`) | Abstract verified; earlier version carried a different title | §32.5 |
+| Compiler-feedback ablation (`arXiv:2601.12146`) | Not independently checked | §32.5 |
+| CodeSpear (`arXiv:2606.11817`) | Abstract and public repository verified | §15.3, §30.1 |
+| Partial-constrainer degradation (`arXiv:2606.21619`) | Not independently checked — the load-bearing claim for §30.1's deferral | §15.3, §30.1 |
+| Semantic density (`arXiv:2604.07502`) | Abstract verified, including the −17% input-token / +67% session-cost result. Note: that experiment is on *log formats*, not code generation | §13.3, §13.1, §22.6 |
+| DafnyCert (`arXiv:2611.15548`) | Abstract verified | §30.7 |
+| `mold` (`arXiv:2608.23228`) | Abstract verified | §32.3 |
+| Arrival (OOPSLA 2025), `VeriISLE`, `aegraph` RFC | Not independently checked | §32.7 |
+| Wasmtime advisories (`CVE-2026-115889`, `CVE-2026-115893`) | Advisory numbering taken as reported; the *bug class*, not the number, is what drives §32.2 | §32.2 |
+| V8 Turboshaft post-mortem, GHC and Mesa bug reports | Not independently checked; used as engineering precedent, not as evidence about CIA | §32.1, §32.2 |
+| IETF internet-drafts (decision provenance, audit receipts, verdict records) | **Drafts, not standards.** They expire and get renamed | §8.5.1 |
+| Grenat, Promise, `wys` | Repositories not inspected; used for convergence signal only | §2.3 |
+
+**Rejected inputs, recorded so they are not re-litigated in the abstract.**
+
+* **Inference-engine synergies** (vLLM lossless suffix speculative decoding, composable non-prefix KV-cache reuse). Both are properties of the serving stack, not of the language. "CIA repeats canonical idioms, therefore acceptance rates rise" is unmeasurable today and would be true of any low-entropy target format. No spec change. If self-hosting becomes the primary deployment, measure acceptance rate on CIA dossiers against Python dossiers — that single number decides whether it matters.
+* **Mandatory contracts on every function** (§2.3): correct in principle, unaffordable before the verifier exists.
+* **Grammar-constrained decoding as a v0.1 feature** (§15.3, §30.1): measured to hurt when partial.
+* **Human-readable syntax, macros, conditional compilation** (§2.2, §3.3): unchanged and not revisited.
+
+**How to use this table.** A reviewer should be able to break this document by opening the sources in the *reported* rows and finding them wrong. Rows marked *not independently checked* are the first candidates for that, and the design decisions they carry are stated so they can be reversed in one sentence if the source does not hold.

@@ -1,13 +1,13 @@
 # CIA — Coded Intelligence Artificielle / Artificial Intelligence Code
 
-> **Status: design only. Nothing in this repository is implemented.**
+> **Status: design plus a scaffold.** No `cia` binary exists. The lexer, typed AST and diagnostics are implemented; the parser, verifier passes and interpreter are stubs (see *Current status* below).
 > The canonical specification is [`docs/FDD.md`](docs/FDD.md). Read that file. This README explains how the repo is organized.
 
 ## What this is
 
 CIA (`.cia`) is a programming language co-designed for LLM coding agents. Its design goals are token efficiency, zero-ambiguity grammar, flat SSA structure, and machine-readable diagnostics. Human readability is not a design criterion.
 
-This repository contains only design documents — no compiler, runtime, or `cia` binary exists.
+This repository contains the design documents plus a Rust scaffold for the compiler. There is no working compiler, runtime, or `cia` binary yet.
 
 ## Repository layout
 
@@ -21,7 +21,8 @@ crates/
   cia-exec/        ← tree-walk interpreter + bytecode runner (deps: syntax, verify)
   cia-cli/         ← `cia` binary: check, test, fuzz, patch, fmt, fix, oracle
 docs/
-  FDD.md           ← Functional Design Document (canonical spec, ~1 600 lines)
+  FDD.md           ← Functional Design Document (canonical spec, ~1 900 lines)
+  research/        ← research input log: what was adopted, what was rejected, and why
   cia-v5-spec.md   ← archived source specs
   cia-v2-spec.md
 tests/
@@ -63,5 +64,7 @@ Start at [`docs/FDD.md`](docs/FDD.md):
 - **§3** — how to write a `.cia` file
 - **§16** — grammar, opcode table, and worked examples (the language reference)
 - **§22** — what to build first (validation plan)
+- **§32** — compiler engineering constraints, for whoever writes the code
+- **§33** — every external claim the spec leans on, and its verification status
 
 All numbers (token counts, latencies, coverage thresholds) are **design hypotheses**, not measurements. The benchmark in §22 is the path to real numbers.
