@@ -1340,4 +1340,245 @@ F stream_sum(path:str) -> i64 !fs
 
 **What this does not require.** A bespoke async runtime, green threads, or coroutine transform. WASI 0.3 supplies the primitives; CIA supplies the types and the verifier ensures lifetimes. The runtime's job is wiring, not invention.
 
+---
+
+## 27. MVP Compiler Blueprint
+
+The MVP proves the thesis: can an LLM write and patch flat-SSA CIA with fewer tokens and fewer retries than Rust or Python? To answer that, we need a compiler that turns a .cia dossier into something runnable — not a production-grade toolchain, but one that implements enough of the spec to run the golden test suite, the canonical example, and the benchmark tasks from §22.1-§22.3.
+
+### 27.1 Crate Structure
+
+Four crates, strict dependency direction. No crate may import a crate to its right.
+
+```
+cia-syntax       <- lexer, parser, AST
+cia-verify       <- SSA checker, type checker, #cap checker
+cia-exec         <- tree-walk interpreter + bytecode compiler
+cia-cli          <- command-line interface, test harness, patch tool
+```
+
+**Why a tree-walk interpreter for the MVP.** AOT codegen (LLVM IR, Wasmtime) adds weeks of work and a long feedback loop. A tree-walk interpreter over the typed AST is correct by construction for the language's semantics, debuggable, and fast enough for a dossier. The bytecode compiler is a thin lowering pass that produces a flat instruction vector — it exists so `cia test --mutate` can mutate IR, not source. AOT backends replace `cia-exec`'s codegen path without changing the frontend.
+
+### 27.2 cia-syntax
+
+**Responsibility:** turn a .cia file into a typed AST. Nothing else.
+
+| Component | Detail |
+| :--- | :--- |
+| Lexer | Single-pass, no buffering. Produces a flat token stream. Reserved words are matched first; IDENT falls through to `[a-z][a-zA-Z0-9_]*`; UPPER to `[A-Z][a-zA-Z0-9_]*`. |
+| Parser | LL(1), recursive-descent. One token of lookahead. Error recovery: on unexpected token, skip to the next F/T/O/M declaration boundary and resume. |
+| AST | Flat list of Instruction nodes per function. No nested scopes. Labels are a HashMap per function. |
+| Diagnostics | Every error is `SRC|VERSION|SEVERITY|CODE|LINE|detail=...`. No prose. The same format is used by all four crates. |
+| #why | Stored on the nearest preceding F/T declaration node. Not part of the IR; emitted in diagnostics and diffs. |
+
+**Dependency:** none (stdlib only).
+
+### 27.3 cia-verify
+
+**Responsibility:** reject invalid dossiers before any code runs. Three passes over the typed AST, in order.
+
+| Pass | What it checks | Output |
+| :--- | :--- | :--- |
+| SSA | Each register is assigned exactly once. Block-param registers are declared by the label, not by assignment. | `E|SSA_VIOLATION|Lnn|reg=r3` |
+| Type | Every opcode's operands match its signature. try/need target labels are defined. ret type matches function return. | `E|TYPE_MISMATCH|Lnn|expected=i64|got=str` |
+| #cap | Every effect opcode's effect is in the file's #cap. Every declared !effect is live at some ret. Mock targets are inside T-blocks only. | `E|CAP_MISSING|Lnn|effect=net` |
+
+**Dependency:** cia-syntax.
+
+**Non-goals for MVP:** parameter liveness (lint only, W|UNUSED_PARAM), constant-return check (E|CONST_RETURN) — both can be added in a single pass after the MVP runs.
+
+### 27.4 cia-exec
+
+**Responsibility:** execute a verified dossier. Two backends behind one interface.
+
+| Backend | How it works | When to use |
+| :--- | :--- | :--- |
+| Tree-walk | Recursive eval over the typed AST. Arena is a HashMap<Reg,Value>; arena free is a single clear(). | cia check, cia test in dev. |
+| Bytecode | Flat instruction vector; threaded dispatch loop. Same arena model. | cia test --mutate (mutations apply to bytecode IR, not source). |
+
+**Arena model for the interpreter:**
+
+Every function call creates a fresh Arena. Values that outlive the arena (return values) are cloned or moved out before clear(). The verifier ensures no arena-local reference escapes.
+
+**Mock dispatch.** During cia test, if a #mock matches the current opcode, the mock's body is evaluated instead. Mock bodies are pure functions over the current register state — they cannot call effect opcodes. The verifier enforces this: a mock that calls net.get is E|MOCK_ESCAPE.
+
+**WASI runtime bindings (v0.1):**
+
+| Effect | WASI 0.3 binding | CIA opcode surface |
+| :--- | :--- | :--- |
+| !net | wasi:http/types | net.get, net.post |
+| !fs | wasi:filesystem/readonly + filesystem preopen | fs.read, fs.write, fs.list |
+| !db | #ext wasm import from SQLite Wasm module | db.query, db.exec |
+| !env | wasi:cli/env | sys.env, sys.time, sys.exit |
+| !llm | #ext wasm import from LLM client module | llm.call |
+| !wasm | wasm:runtime/instance | ext.call |
+
+In v0.1, !db and !llm are #ext wasm calls to pre-built modules. The CIA runtime doesn't implement SQL or HTTP — it loads Wasm modules that do. This is the correct boundary: the language defines the type discipline (taint, secret, schema), the host provides the implementation.
+
+**Dependency:** cia-syntax, cia-verify.
+
+### 27.5 cia-cli
+
+**Responsibility:** user interface, orchestration, the cia test loop.
+
+| Command | What it does | Depends on |
+| :--- | :--- | :--- |
+| cia check <file> | Lex -> parse -> SSA check -> type check -> #cap check | cia-syntax, cia-verify |
+| cia test <file> | cia check + tree-walk all T-blocks + mocks + asserts | cia-exec |
+| cia test --mutate | Apply mutation classes to bytecode IR, re-run T-blocks, report kill count | cia-exec |
+| cia fuzz <file> <seconds> | Random valid instruction sequences, run through cia check, look for crashes or panics | cia-exec |
+| cia patch <file> <patch> | Apply a .cia.patch file: insert, delete, modify instructions. Enforce SSA and collision rules. | cia-syntax |
+| cia fmt [--compact] | Reformat source (whitespace, comments). --compact renumbers registers sequentially. | cia-syntax |
+| cia fix <file> | Auto-fix common errors: add missing #cap declarations, reorder effects, fill unused register gaps. | cia-verify |
+| cia oracle run <oracles.cia> | Deserialize #in rows, execute against the dossier, compare to #out/#err, evaluate #invariant | cia-exec |
+
+**Dependency:** all three other crates.
+
+### 27.6 Golden Test Suite
+
+40 fixtures in tests/golden/. Each fixture is a .cia dossier and a .expected file containing the exact diagnostic output.
+
+**Valid dossiers (20):** empty, one_pure, canonical (§16.4), mutual_recursion, spawn_join, schema_roundtrip, secret_flow, mock_lambda, try_need_both, gate_suspend, auth_bound, t_sec_block, m_block, str_safe, arr_map_ops, conditional_br, loop_carried, try_q_sugar, obj_field, ctx_pass.
+
+**Broken dossiers (20):** ssa_reassign (E|SSA_VIOLATION), cap_missing (E|CAP_MISSING), type_mismatch (E|TYPE_MISMATCH), mock_in_prod (E|MOCK_IN_PROD), mock_escape (E|MOCK_ESCAPE), dead_effect (E|DEAD_EFFECT), const_return (E|CONST_RETURN), dangling_label (E|DANGLING_LABEL), uncovered_err (E|UNCOVERED_ERR_PATH), scope_violation (E|SCOPE_VIOLATION), stream_escape (E|STREAM_ESCAPE), secret_dump (E|SECRET_LEAK), bad_check_param (E|BAD_CHECK_PARAM), infeasible_coverage (I|INFEASIBLE_ERR), patch_collision (E|PATCH_COLLISION), oracle_hash_mismatch (E|ORACLE_HASH_MISMATCH), upper_reserved (E|RESERVED_NAME), schema_ident_short (E|SCHEMA_NAME_SHORT), bad_invariant (E|INVARIANT), overflow_trap (runtime trap).
+
+### 27.7 Implementation Order
+
+Build in this order. Each step produces a runnable, testable binary.
+
+1. **cia-syntax** — lexer + parser + AST + diagnostics. Validate against §16.1 grammar. Test: all 20 valid + 20 broken dossiers parse to the correct AST shape or emit the correct parse error.
+2. **cia-verify** — SSA + type + #cap passes. Test: golden suite items 2-14 (SSA, type, cap errors).
+3. **cia-exec (tree-walk)** — arena-based interpreter. Test: golden suite items 1, 3-10, 12, 15-20 (functional execution).
+4. **cia-exec (bytecode)** — flat IR lowering + threaded dispatch. Test: mutation suite runs against bytecode, not source.
+5. **cia-cli** — all commands wired up. Test: end-to-end cia check && cia test && cia oracle run on the canonical example.
+6. **cia fuzz** — random valid dossier generator (constrained by the grammar). Run for 24 hours; fix any crash or infinite loop.
+
+**Stop point for MVP.** After step 5, you have a compiler that can read, verify, execute, and test CIA programs. That is enough to run the tokenizer benchmark (§22.1), the weak-model study (§22.2), and the teacher-competence test (§22.3). Everything after that is optimization.
+
+---
+
+## 28. Semantic Edge-Case Table
+
+The FDD describes CIA's behavior in most cases. This table fills the gaps — the cases where "obvious" behavior is actually ambiguous and two implementations can diverge. Every row here is [ENFORCED] by the verifier or runtime: there is exactly one defined behavior, and cia check must reject a dossier that relies on an undefined case before it runs.
+
+### 28.1 Arithmetic
+
+| Case | Behavior | Rationale |
+| :--- | :--- | :--- |
+| i64 overflow (add, sub, mul) | **Trap.** E|ARITH_OVERFLOW|Lnn\|op=add\|a=MAX\|b=1. The instruction does not wrap, saturate, or return res<i64,str>. The agent must check bounds explicitly (compare, br). | Traps are unambiguous. Wrapping silently produces wrong answers that are hard to debug. res<i64,str> on every arithmetic op would bloat every calculation with try/need. |
+| i64 division by zero | **Error return.** div and mod return res<i64,str>; zero division yields Err("div_zero"). | Division by zero is a recoverable condition. Trapping would require try on every division. |
+| f64 NaN in eq/ne | eq NaN NaN -> **true**. ne NaN NaN -> **false**. NaN in lt/le/gt/ge -> **false**. | IEEE-754 total ordering for eq/ne; unordered for comparisons. Consistent across all backends. |
+| f64 -0.0 in eq/ne | -0.0 == 0.0 -> **true**. -0.0 != 0.0 -> **false**. | IEEE-754 requires this. |
+| f64 -0.0 in lt/le/gt/ge | -0.0 < 0.0 -> **false**. -0.0 > 0.0 -> **false**. | Same as IEEE-754. |
+
+### 28.2 Strings and Bytes
+
+| Case | Behavior | Rationale |
+| :--- | :--- | :--- |
+| str encoding | **UTF-8.** Every str value is valid UTF-8. The verifier rejects a string literal containing invalid UTF-8 bytes at parse time (E|BAD_UTF8|Lnn). fs.read returns res<tainted<str>,str> — the Err case covers invalid UTF-8 in file contents. | CIA has no raw-string type. If you want bytes, use bytes. |
+| len on str | **UTF-8 scalar value count** (grapheme cluster count is deferred to v0.2). len "cafe" -> 4. | UTF-8 scalar values are what the lexer tokenizes on. |
+| len on bytes | **Raw byte count.** len [0xFF, 0x00] -> 2. | bytes is opaque. |
+| str slicing | **Byte-indexed, validated.** str.slice(r0, 1, 3) returns bytes 1-2; if the range splits a multi-byte codepoint, it returns Err("str_slice_split_utf8") as res<str,str>. | Byte indexing is O(1). Validation prevents mojibake. |
+
+### 28.3 Collections
+
+| Case | Behavior | Rationale |
+| :--- | :--- | :--- |
+| map<K,V> iteration order | **Insertion order, guaranteed.** map.set appends to the iteration sequence. The verifier rejects map.set inside a T-block with W|NONDETERMINISTIC_MAP if the mock could observe order-dependent results. | Determinism is a design requirement (§16). Insertion order is O(1) to maintain. |
+| map.get on missing key | Returns opt<V>. The need/try pattern handles absence. | Same as arr.get. No runtime error. |
+| arr.get out of bounds | Returns opt<T>. The need pattern handles absence. | Bounds-checked; never traps. |
+| arr.push capacity | **Arena-backed, unbounded.** arr.push extends the arena allocation. The arena's memory.max cgroup limit is the hard ceiling. | The arena model trades bounded-per-instruction allocation for a bounded-total ceiling. Documented in §14. |
+
+### 28.4 Resource Exhaustion
+
+| Case | Behavior | Tuple emitted |
+| :--- | :--- | :--- |
+| --max-ops trips | Execution halts. Current instruction is not completed. | FAIL|ops=15000|limit=10000|at=Lnn |
+| --max-mem trips | Arena allocation halts. Current function returns Err("mem_limit") as res<T,str>. | E|MEM_LIMIT|at=Lnn\|used=64MiB\|limit=64MiB |
+| --max-tokens trips (LLM call) | llm.call returns Err("token_limit"). No partial output. | E|TOKEN_LIMIT|at=Lnn\|used=8000\|limit=5000 |
+| Stack depth (recursive call) | call depth limit enforced at entry. If exceeded, return Err("call_depth"). | E|CALL_DEPTH|at=Lnn\|depth=256\|limit=128 |
+| Open file descriptors | Runtime tracks open FDs per arena. If the OS limit is reached, fs.open returns Err("fd_limit"). | E|FD_LIMIT|at=Lnn |
+
+**Why these are errors, not traps.** Resource exhaustion is recoverable: the agent can catch the error, log it, retry with smaller inputs, or escalate to ASK. Trapping is for logic bugs (overflow, SSA violation, type mismatch) that the agent must fix before re-running.
+
+### 28.5 Traps vs. Errors — Summary
+
+| Kind | Examples | Agent action |
+| :--- | :--- | :--- |
+| **Trap** (abort) | Arithmetic overflow, SSA violation, type mismatch, trap "msg" | Fix the code; re-run. |
+| **Error** (recoverable) | net.get fails, div by zero, --max-ops trips, fs.open FD limit | Handle with try/need, retry, or escalate. |
+
+This distinction is enforced at the type level: div returns res<i64,str> (recoverable); add returns i64 and traps (logic bug if it overflows). The agent's own trap "msg" is always an abort.
+
+---
+
+## 29. Tokenizer Benchmark Protocol
+
+Every token and cache claim in the FDD is a hypothesis. This section defines the experiment that replaces them with measurements.
+
+### 29.1 Hypothesis Under Test
+
+**Primary:** CIA programs use fewer total tokens (source + prompts + retries) than equivalent Rust or Python programs for the same task, when written by a frontier LLM.
+
+**Secondary:** The flat-SSA structure and gap-allowed register allocation (§25) produce fewer token edits across 10-20 patch cycles than equivalent Python programs.
+
+**Null:** CIA does not beat Rust or Python on either primary or secondary metrics. In that case, the architecture may still be useful for deterministic verification, but the thesis — that LLMs code better in CIA — fails and must be reworked.
+
+### 29.2 Task Corpus
+
+Five tasks, chosen to span the effect surface and match realistic agent work:
+
+| # | Task | Effects exercised | Why it matters |
+| :--- | :--- | :--- | :--- |
+| T1 | **HTTP + JSON filtering.** Fetch a paginated JSON API, filter items where price > threshold, sum the total. | net.get, json.parse, json.dump, schema | The most common agent pattern. Tests taint flow, schema validation, and string handling. |
+| T2 | **SQLite CRUD.** Insert N records, query with a parameterized filter, update one, delete by ID, report counts. | db.query, db.exec, auth<Role> | Tests parameterized SQL, the auth security type, and the !db capability. |
+| T3 | **Retry state machine.** Fetch from an endpoint with exponential backoff, max 5 retries, emit NEXT on success or ASK on persistent failure. | net.get, emit, ask, loop | Tests the control-flow surface (loop-carried SSA) and the supervisor interaction packets. |
+| T4 | **Auth check + pagination.** Verify a JWT, list paginated resources, compute a signed response with HMAC. | sys.secret, net.post, auth<Admin>, json.dump | Tests secret handling, the secret<T> type, and domain-bound secrets. |
+| T5 | **Streaming aggregation.** Read a 10 MB JSONL file line-by-line, compute a running sum, write results to a CSV. | fs.read_stream, stream.next, arr.push, fs.write | Tests the streaming surface (§26) and the arena + stream lifetime interaction. |
+
+Each task has a fixed specification (input format, output format, error cases). The specification is given to the model in the same format for all three languages.
+
+### 29.3 Tokenizer Matrix
+
+| Tokenizer | Provider | Why include it |
+| :--- | :--- | :--- |
+| o200k | OpenAI | Baseline for GPT-4o class models. The most common production tokenizer. |
+| cl100k | OpenAI | Widely deployed; GPT-4 and many tools use it. Different splits from o200k. |
+| Qwen | Alibaba | Used by Qwen2.5, one of the most common open-weight models. |
+| DeepSeek | DeepSeek | DeepSeek-V3/R1 tokenizer. Relevant because DeepSeek is a common local/API target for agents. |
+
+**Per-construct cost table.** For each of the 20 constructs listed below, measure the token count of a minimal program that uses exactly one instance of that construct. This produces a cost table that §13.2 can reference with real numbers.
+
+### 29.4 Measurement Protocol
+
+**Phase 1: Construct costs (day 1).** For each construct, write the minimal CIA, Rust, and Python program. Tokenize each under all four tokenizers. Record per-tokenizer, per-language cost.
+
+**Phase 2: Full-program costs (day 2-3).** For each of the five tasks: write the program in CIA, Rust, and Python — by the same LLM, same prompt, same session context. Tokenize the source. Count the total tokens: source tokens + prompt tokens + retry tokens until passing check.
+
+**Phase 3: Patch-cycle costs (day 4-5).** For each full program: introduce 5 realistic edits (bug fix, new feature, error handling improvement). Measure the diff size in tokens for each edit, per language. Compare CIA's gap-allowed register model (§25) against Python's sequential model.
+
+### 29.5 Agent Trial Protocol
+
+**Setup:** Same five tasks, same model, three language conditions.
+
+| Condition | Model | Tooling |
+| :--- | :--- | :--- |
+| CIA | Frontier LLM (GPT-4o / Claude Sonnet) | cia check + cia fix in the loop. Agent can see diagnostics and iterate. |
+| Rust | Same model | cargo check in the loop. |
+| Python | Same model | python -m py_compile / ruff in the loop. |
+
+**Metrics:** Pass@1, tokens to first green (total input + output tokens from first prompt to passing check), retries (number of iterations), final token count (source tokens of the working program).
+
+**Weak-model trial:** Repeat with a small local model (Qwen2.5-7B or equivalent). If CIA's structured grammar and machine diagnostics give the weak model a measurable advantage, that is a finding as important as the primary thesis.
+
+**Control:** Run each condition 3 times with different random seeds. Report median and interquartile range, not mean. LLM output is non-normal; means are misleading.
+
+### 29.6 Reporting
+
+Results go into a BENCHMARKS.md file. Format: per-construct cost table, full-program totals, patch-cycle diff sizes, pass@1 rates.
+
+**Failure criteria.** If CIA does not achieve at least one of: (a) lower total tokens than Rust on >=3/5 tasks, (b) lower retries than Rust on >=3/5 tasks, or (c) higher pass@1 than Rust — then the primary thesis is not supported by the data, and the architecture should be reframed as a verification layer for existing languages rather than a language for agents.
+
+
+
 
