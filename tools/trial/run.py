@@ -458,6 +458,17 @@ def cmd_report(args: argparse.Namespace) -> int:
 # Self-test                                                                    #
 # --------------------------------------------------------------------------- #
 
+def cmd_models(args: argparse.Namespace) -> int:
+    import anthropic
+
+    key = anthropic.read_key(args.key_file)
+    models = anthropic.list_models(key)
+    print(f"{'id':40} {'created':12} display_name")
+    for m in models:
+        print(f"{m.get('id', ''):40} {str(m.get('created_at', ''))[:10]:12} {m.get('display_name', '')}")
+    return 0
+
+
 def cmd_selftest() -> int:
     checks = 0
 
@@ -537,6 +548,10 @@ def main(argv: list[str]) -> int:
 
     rep = sub.add_parser("report", help="aggregate the ledger into USD per passing task")
     rep.set_defaults(func=cmd_report)
+
+    lm = sub.add_parser("models", help="list Anthropic model ids (no token cost)")
+    lm.add_argument("--key-file", default=None)
+    lm.set_defaults(func=cmd_models)
 
     st = sub.add_parser("selftest", help="check the harness's own arithmetic")
     st.set_defaults(func=lambda _a: cmd_selftest())

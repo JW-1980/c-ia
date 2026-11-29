@@ -34,6 +34,15 @@ def read_key(explicit: str | None = None) -> str:
     if env:
         return env
 
+    # An explicit path in the environment: lets the key live anywhere the user
+    # prefers, without it passing through a chat message.
+    env_path = os.environ.get("ANTHROPIC_KEY_FILE", "").strip()
+    if env_path:
+        p = Path(env_path).expanduser()
+        if p.is_file():
+            return p.read_text().strip()
+        raise SystemExit(f"ANTHROPIC_KEY_FILE is set but {p} does not exist")
+
     p = Path.home() / ".anthropic_key"
     if p.is_file():
         return p.read_text().strip()
@@ -43,6 +52,24 @@ def read_key(explicit: str | None = None) -> str:
         "ANTHROPIC_API_KEY in the same shell, or pass --key-file. Do not paste the "
         "key into the chat."
     )
+
+
+def list_models(key: str, timeout: int = 60) -> list[dict]:
+    """GET /v1/models — not billed by tokens, and the only reliable way to learn
+    the exact model ids, which vendors rename faster than they change prices."""
+    import urllib.error
+
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/models",
+        headers={"x-api-key": key, "anthropic-version": API_VERSION},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:300]
+        raise SystemExit(f"Anthropic API {e.code}: {detail}")
+    return payload.get("data", [])
 
 
 def build_request(
