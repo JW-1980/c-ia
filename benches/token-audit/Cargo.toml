@@ -1,0 +1,12 @@
+[package]
+name = "cia-token-audit"
+version = "0.1.0"
+edition = "2021"
+description = "Step 1 Empirical Tokenizer & Semantic-Density Audit Suite for CIA (Code d'Intelligence Artificielle)"
+
+[dependencies]
+# Pure-Rust BPE tokenizer with 20 embedded offline vocabularies
+# (o200k_base, cl100k_base, deepseek_v4, kimi_k3, glm5, qwen3_5, llama4, mistral_v15, etc.)
+# and built-in per-model cost estimation across 11 providers.
+tiktoken = "5"
+

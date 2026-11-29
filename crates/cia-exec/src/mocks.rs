@@ -69,6 +69,7 @@ fn atom_to_value(atom: &cia_syntax::ast::Atom) -> Value {
         Atom::Str(s) => Value::Str(s.clone()),
         Atom::Unit => Value::Unit,
         Atom::Reg(_) => Value::Unit, // register atoms are resolved by the caller
+        Atom::Label(_) => Value::Unit, // `try`/`need` targets are never values
     }
 }
 

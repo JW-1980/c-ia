@@ -1,17 +1,14 @@
-# Expected: cia check passes
-# ctx is a structured context buffer for sub-agent invocations.
-
 #cap llm("local-small"),net("example.com")
 
-F summarize(url:str, ctx:ctx) -> res<str,str> !llm,net
+F summarize(r7:str, r8:ctx) -> res<str,str> !llm,net
 @0
-  r0:res<tainted<str>,str> = net.get url
+  r0:res<tainted<str>,str> = net.get r7
   r1:tainted<str> = try r0 @err
   r2:res<tainted<str>,str> = llm.call "summarize" r1
   r3:tainted<str> = try r2 @err
   r4:str = validate r3 "nonempty"
   r5:res<str,str> = ok r4
   ret r5
-@err(e:str)
-  r6:res<str,str> = err e
+@err(r9:str)
+  r6:res<str,str> = err r9
   ret r6

@@ -1,11 +1,8 @@
-# Expected: cia check passes
-# Mock with a lambda body: r13 is bound by the target, body is pure.
-
 #cap env
 
-F double(x:i64) -> i64
+F double(r1:i64) -> i64
 @0
-  r0:i64 = add x x
+  r0:i64 = add r1 r1
   ret r0
 
 T test_double

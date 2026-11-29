@@ -1,6 +1,3 @@
-# Expected: E|L11|C01|MOCK_IN_PROD
-# #mock outside a T-block.
-
 #cap env
 
 F compute() -> i64

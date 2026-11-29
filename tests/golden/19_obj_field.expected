@@ -1,0 +1,2 @@
+cia check passes
+# note: obj is readable only via field after json.parse with #schema.

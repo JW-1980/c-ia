@@ -1,0 +1,2 @@
+E|L13|C24|MOCK_ESCAPE|effect=net
+# note: Mock body calls an effect opcode; lambda bodies must be pure.

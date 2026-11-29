@@ -14,6 +14,9 @@ pub enum Commands {
     Check {
         /// Path to .cia file
         path: String,
+        /// Accept a missing annotation on assignments (measurement mode).
+        #[arg(long)]
+        infer: bool,
     },
     /// Run T-block tests
     Test {

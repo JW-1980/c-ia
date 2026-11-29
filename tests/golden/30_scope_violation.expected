@@ -1,0 +1,3 @@
+E|L01|C01|SCOPE_VIOLATION
+# note: Marker: raised by `cia patch` when it targets a path outside --scope-lock,
+# note: not by `cia check`. Kept as the target for the patch-level test (§27.5).

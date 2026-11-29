@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "benches/token-audit",
     "crates/cia-syntax",
     "crates/cia-verify",
     "crates/cia-exec",

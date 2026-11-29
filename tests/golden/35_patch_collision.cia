@@ -1,7 +1,3 @@
-# Expected: E|L05|C01|PATCH_COLLISION
-# Marker: two `+5` inserts in one patch file collide.
-# The error is raised by `cia patch`, not `cia check`.
-
 #cap env
 
 F collided() -> i64

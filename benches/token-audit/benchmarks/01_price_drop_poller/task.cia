@@ -1,0 +1,151 @@
+#cap net("store-a.example,store-b.example,hooks.example"),db("prices.sqlite"),sup
+
+#schema PriceItem {
+  sku:str
+  price_cents:i64
+}
+
+#schema StoredPrice {
+  price_cents:i64
+  last_alerted_cents:i64
+}
+
+#schema DropAlert {
+  sku:str
+  old_cents:i64
+  new_cents:i64
+}
+
+#why "Fetch a single store feed and decode PriceItem records"
+F fetch_store_feed(r0:str) -> res<arr<PriceItem>,str> !net
+@0
+  r1:res<tainted<str>,str> = net.get r0
+  r2:tainted<str> = try r1 @fail
+  r3:res<str,str> = validate r2 "utf8_json"
+  r4:str = try r3 @fail
+  r5:res<arr<PriceItem>,str> = json.parse r4
+  r6:arr<PriceItem> = try r5 @fail
+  r7:res<arr<PriceItem>,str> = ok r6
+  ret r7
+@fail(r8:str)
+  r9:res<arr<PriceItem>,str> = err r8
+  ret r9
+
+#why "Check one item against SQLite history, upsert, and alert on >=15% drop"
+F process_price_item(r0:PriceItem, r1:str) -> res<i64,str> !db,net
+@0
+  r2:str = field r0 "sku"
+  r3:i64 = field r0 "price_cents"
+  r4:res<opt<StoredPrice>,str> = db.query "SELECT price_cents, last_alerted_cents FROM prices WHERE sku = $1" r2
+  r5:opt<StoredPrice> = try r4 @fail
+  r6:StoredPrice = need r5 @first_seen
+  r7:i64 = field r6 "price_cents"
+  r8:i64 = field r6 "last_alerted_cents"
+  r9:bool = gt r7 0
+  br r9 @check_drop @upsert_only
+@check_drop
+  r10:i64 = mul r3 100
+  r11:i64 = mul r7 85
+  r12:bool = le r10 r11
+  r13:bool = ne r3 r8
+  r14:bool = and r12 r13
+  br r14 @send_alert @upsert_only
+@send_alert
+  r15:DropAlert = new DropAlert { sku: r2, old_cents: r7, new_cents: r3 }
+  r16:str = json.dump r15
+  r17:res<tainted<str>,str> = net.post r1 r16
+  r18:tainted<str> = try r17 @fail
+  r19:res<i64,str> = db.exec "UPDATE prices SET price_cents = $1, last_alerted_cents = $1 WHERE sku = $2" r3 r2
+  r20:i64 = try r19 @fail
+  r21:res<i64,str> = ok 1
+  ret r21
+@first_seen
+  r22:res<i64,str> = db.exec "INSERT INTO prices(sku, price_cents, last_alerted_cents) VALUES($1, $2, -1)" r2 r3
+  r23:i64 = try r22 @fail
+  r24:res<i64,str> = ok 0
+  ret r24
+@upsert_only
+  r25:res<i64,str> = db.exec "UPDATE prices SET price_cents = $1 WHERE sku = $2" r3 r2
+  r26:i64 = try r25 @fail
+  r27:res<i64,str> = ok 0
+  ret r27
+@fail(r28:str)
+  r29:res<i64,str> = err r28
+  ret r29
+
+#why "Process a slice of items and sum dispatched alert count"
+F process_feed_batch(r0:arr<PriceItem>, r1:str) -> res<i64,str> !db,net
+@0
+  r2:i64 = len r0
+  jmp @loop(0, 0)
+@loop(r3:i64, r4:i64) decreases sub r2 r3
+  r5:bool = lt r3 r2
+  br r5 @body @done(r4)
+@body
+  r6:opt<PriceItem> = arr.get r0 r3
+  r7:PriceItem = need r6 @next(r4)
+  r8:res<i64,str> = call process_price_item(r7, r1)
+  r9:i64 = try r8 @fail
+  r10:i64 = add r4 r9
+  jmp @next(r10)
+@next(r11:i64)
+  r12:i64 = add r3 1
+  jmp @loop(r12, r11)
+@done(r13:i64)
+  r14:res<i64,str> = ok r13
+  ret r14
+@fail(r15:str)
+  r16:res<i64,str> = err r15
+  ret r16
+
+#why "Poll both stores concurrently and tolerate single-store outage"
+F poll_price_drops(r0:str, r1:str, r2:str) -> res<i64,str> !net,db,sup
+@0
+  r3:task<res<arr<PriceItem>,str>> = spawn fetch_store_feed(r0)
+  r4:task<res<arr<PriceItem>,str>> = spawn fetch_store_feed(r1)
+  r5:res<arr<PriceItem>,str> = join r3
+  r6:res<arr<PriceItem>,str> = join r4
+  r7:arr<PriceItem> = try r5 @a_failed
+  r8:res<i64,str> = call process_feed_batch(r7, r2)
+  r9:i64 = try r8 @fail
+  jmp @check_b(r9, 1)
+@a_failed(r10:str)
+  _:unit = emit warn r10
+  jmp @check_b(0, 0)
+@check_b(r11:i64, r12:i64)
+  r13:arr<PriceItem> = try r6 @b_failed(r11, r12)
+  r14:res<i64,str> = call process_feed_batch(r13, r2)
+  r15:i64 = try r14 @fail
+  r16:i64 = add r11 r15
+  r17:res<i64,str> = ok r16
+  ret r17
+@b_failed(r18:str, r19:i64, r20:i64)
+  _:unit = emit warn r18
+  r21:bool = eq r20 0
+  br r21 @both_failed @partial_ok(r19)
+@both_failed
+  r22:res<i64,str> = err "all_store_feeds_failed"
+  ret r22
+@partial_ok(r23:i64)
+  r24:res<i64,str> = ok r23
+  ret r24
+@fail(r25:str)
+  r26:res<i64,str> = err r25
+  ret r26
+
+T verify_price_drop_threshold
+#mock db.query "SELECT price_cents, last_alerted_cents FROM prices WHERE sku = $1" -> some(StoredPrice { price_cents: 1000, last_alerted_cents: -1 })
+#mock db.exec -> 1
+#mock net.post -> "ok"
+@0
+  r0:PriceItem = new PriceItem { sku: "SKU1", price_cents: 850 }
+  r1:res<i64,str> = call process_price_item(r0, "https://hooks.example/alerts")
+  r2:i64 = try r1 @tfail
+  _:unit = assert.eq r2 1
+  r3:PriceItem = new PriceItem { sku: "SKU2", price_cents: 900 }
+  r4:res<i64,str> = call process_price_item(r3, "https://hooks.example/alerts")
+  r5:i64 = try r4 @tfail
+  _:unit = assert.eq r5 0
+  ret unit
+@tfail(r6:str)
+  trap "unexpected_err"

@@ -1,9 +1,6 @@
-# Expected: E|L01|C01|ORACLE_HASH_MISMATCH
-# Marker: the dossier hash will not match any oracle file.
-
 #cap net("example.test")
 
-F fetch(url:str) -> res<i64,str> !net
+F fetch(r1:str) -> res<i64,str> !net
 @0
-  r0:res<i64,str> = net.get url
+  r0:res<i64,str> = net.get r1
   ret r0

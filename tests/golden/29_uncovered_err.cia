@@ -1,14 +1,11 @@
-# Expected: E|L09|C12|UNCOVERED_ERR_PATH
-# try at net.get: the @err edge is never exercised by any T-block.
-
 #cap net("example.test")
 
-F fetch_only(url:str) -> i64 !net
+F fetch_only(r2:str) -> i64 !net
 @0
-  r0:res<i64,str> = net.get url
+  r0:res<i64,str> = net.get r2
   r1:i64 = try r0 @err
   ret r1
-@err(e:str)
+@err(r3:str)
   ret 0
 
 T test_fetch

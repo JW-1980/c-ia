@@ -30,6 +30,8 @@ impl fmt::Display for BlockId {
 
 pub mod code {
     pub const TYPE_MISMATCH: &str = "TYPE_MISMATCH";
+    pub const UNKNOWN_OPCODE: &str = "UNKNOWN_OPCODE";
+    pub const UNKNOWN_TYPE: &str = "UNKNOWN_TYPE";
     /// v0.1 requires an explicit type on every assignment (FDD §16.1.1).
     pub const TYPE_ANNOTATION_REQUIRED: &str = "TYPE_ANNOTATION_REQUIRED";
     pub const SSA_VIOLATION: &str = "SSA_VIOLATION";

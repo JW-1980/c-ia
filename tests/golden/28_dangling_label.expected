@@ -1,0 +1,2 @@
+E|L08|C07|DANGLING_LABEL|label=missing
+# note: jmp to a label that does not exist.

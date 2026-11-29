@@ -1,0 +1,2 @@
+cia check passes; no warnings
+# note: Pure constant return is allowed for effect-free functions (§8.1)

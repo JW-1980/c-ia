@@ -1,0 +1,2 @@
+cia check passes
+# note: spawn + join. join yields an arr<T>; values move across the task boundary.

@@ -1,0 +1,80 @@
+#cap db("billing.sqlite")
+
+#schema Invoice {
+  id:i64
+  customer_id:str
+  amount_cents:i64
+  currency:str
+  status:str
+}
+
+#why "Validate untrusted invoice inputs and persist a new OPEN invoice"
+F create_invoice(r0:tainted<str>, r1:i64, r2:tainted<str>) -> res<Invoice,str> !db
+@0
+  r3:res<str,str> = validate r0 "regex:^[A-Z0-9_-]{3,32}$"
+  r4:str = try r3 @fail
+  r5:res<str,str> = validate r2 "enum:EUR,USD"
+  r6:str = try r5 @fail
+  r7:bool = gt r1 0
+  br r7 @insert @bad_amount
+@bad_amount
+  r8:res<Invoice,str> = err "invalid_amount"
+  ret r8
+@insert
+  r9:res<i64,str> = db.exec "INSERT INTO invoices(customer_id, amount_cents, currency, status) VALUES($1, $2, $3, 'OPEN') RETURNING id" r4 r1 r6
+  r10:i64 = try r9 @fail
+  r11:Invoice = new Invoice { id: r10, customer_id: r4, amount_cents: r1, currency: r6, status: "OPEN" }
+  r12:res<Invoice,str> = ok r11
+  ret r12
+@fail(r13:str)
+  r14:res<Invoice,str> = err r13
+  ret r14
+
+#why "Transition an OPEN invoice to PAID with explicit missing/conflict errors"
+F mark_invoice_paid(r0:i64) -> res<Invoice,str> !db
+@0
+  r1:res<opt<Invoice>,str> = db.query "SELECT id, customer_id, amount_cents, currency, status FROM invoices WHERE id = $1" r0
+  r2:opt<Invoice> = try r1 @fail
+  r3:Invoice = need r2 @not_found
+  r4:str = field r3 "status"
+  r5:bool = eq r4 "PAID"
+  br r5 @already_paid @update
+@not_found
+  r6:res<Invoice,str> = err "not_found"
+  ret r6
+@already_paid
+  r7:res<Invoice,str> = err "already_paid"
+  ret r7
+@update
+  r8:res<i64,str> = db.exec "UPDATE invoices SET status = 'PAID' WHERE id = $1" r0
+  r9:i64 = try r8 @fail
+  r10:str = field r3 "customer_id"
+  r11:i64 = field r3 "amount_cents"
+  r12:str = field r3 "currency"
+  r13:Invoice = new Invoice { id: r0, customer_id: r10, amount_cents: r11, currency: r12, status: "PAID" }
+  r14:res<Invoice,str> = ok r13
+  ret r14
+@fail(r15:str)
+  r16:res<Invoice,str> = err r15
+  ret r16
+
+T verify_invoice_crud_and_validation
+#mock db.exec -> 1
+#mock db.query -> some(Invoice { id: 1, customer_id: "CUST_01", amount_cents: 4500, currency: "EUR", status: "OPEN" })
+@0
+  r0:tainted<str> = taint "CUST_01"
+  r1:tainted<str> = taint "GBP"
+  r2:res<Invoice,str> = call create_invoice(r0, 4500, r1)
+  r3:bool = is_err r2
+  _:unit = assert.ok r3
+  r4:tainted<str> = taint "EUR"
+  r5:res<Invoice,str> = call create_invoice(r0, 4500, r4)
+  r6:Invoice = try r5 @tfail
+  r7:i64 = field r6 "id"
+  r8:res<Invoice,str> = call mark_invoice_paid(r7)
+  r9:Invoice = try r8 @tfail
+  r10:str = field r9 "status"
+  _:unit = assert.eq r10 "PAID"
+  ret unit
+@tfail(r11:str)
+  trap "unexpected_err"

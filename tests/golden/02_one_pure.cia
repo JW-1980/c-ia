@@ -1,6 +1,3 @@
-# Expected: cia check passes; no warnings
-# Pure constant return is allowed for effect-free functions (§8.1)
-
 F answer() -> i64
 @0
   r0:i64 = 42

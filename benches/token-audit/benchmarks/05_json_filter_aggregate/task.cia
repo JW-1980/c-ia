@@ -1,0 +1,67 @@
+#cap wasm("tax_calc.wasm")
+
+#ext wasm calc_vat_inclusive(r0:i64, r1:str) -> i64 "tax_calc.wasm#calc_vat_inclusive"
+
+#schema OrderLine {
+  amount_cents:i64
+  currency:str
+  country:str
+}
+
+#why "Parse untrusted order JSON, validate amounts, filter, and sum VAT-inclusive totals"
+F aggregate_taxed_orders(r0:tainted<str>, r1:str, r2:i64) -> res<i64,str> !wasm
+@0
+  r3:res<str,str> = validate r0 "utf8_json"
+  r4:str = try r3 @fail
+  r5:res<arr<OrderLine>,str> = json.parse r4
+  r6:arr<OrderLine> = try r5 @fail
+  r7:i64 = len r6
+  jmp @loop(0, 0)
+@loop(r8:i64, r9:i64) decreases sub r7 r8
+  r10:bool = lt r8 r7
+  br r10 @body @done(r9)
+@body
+  r11:opt<OrderLine> = arr.get r6 r8
+  r12:OrderLine = need r11 @next(r9)
+  r13:i64 = field r12 "amount_cents"
+  r14:bool = lt r13 0
+  br r14 @neg_err @check_filter
+@neg_err
+  r15:res<i64,str> = err "negative_amount"
+  ret r15
+@check_filter
+  r16:str = field r12 "currency"
+  r17:bool = eq r16 r1
+  r18:bool = ge r13 r2
+  r19:bool = and r17 r18
+  br r19 @accumulate @next(r9)
+@accumulate
+  r20:str = field r12 "country"
+  r21:i64 = ext.call calc_vat_inclusive(r13, r20)
+  r22:res<i64,str> = add.chk r9 r21
+  r23:i64 = try r22 @fail
+  jmp @next(r23)
+@next(r24:i64)
+  r25:i64 = add r8 1
+  jmp @loop(r25, r24)
+@done(r26:i64)
+  r27:res<i64,str> = ok r26
+  ret r27
+@fail(r28:str)
+  r29:res<i64,str> = err r28
+  ret r29
+
+T verify_order_aggregation_and_negative_guard
+#mock ext.call calc_vat_inclusive -> 1210
+@0
+  r0:tainted<str> = taint "[{"amount_cents":1000,"currency":"EUR","country":"NL"},{"amount_cents":200,"currency":"EUR","country":"NL"},{"amount_cents":1500,"currency":"USD","country":"US"}]"
+  r1:res<i64,str> = call aggregate_taxed_orders(r0, "EUR", 500)
+  r2:i64 = try r1 @tfail
+  _:unit = assert.eq r2 1210
+  r3:tainted<str> = taint "[{"amount_cents":-5,"currency":"EUR","country":"NL"}]"
+  r4:res<i64,str> = call aggregate_taxed_orders(r3, "EUR", 500)
+  r5:bool = is_err r4
+  _:unit = assert.ok r5
+  ret unit
+@tfail(r6:str)
+  trap "unexpected_err"

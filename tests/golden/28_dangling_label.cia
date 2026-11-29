@@ -1,6 +1,3 @@
-# Expected: E|L08|C07|DANGLING_LABEL|label=missing
-# jmp to a label that does not exist.
-
 #cap env
 
 F bad_jump() -> i64

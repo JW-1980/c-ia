@@ -1,0 +1,2 @@
+E|L10|C12|TYPE_MISMATCH|op=add|arg1=r0:str|arg2=r1:str|valid=[i64,f64]
+# note: add on str registers.

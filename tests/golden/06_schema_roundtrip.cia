@@ -1,6 +1,3 @@
-# Expected: cia check passes
-# json.parse unwraps taint into a typed #schema.
-
 #cap fs("data")
 #schema Config {
   host:str
@@ -8,17 +5,17 @@
   tls:bool
 }
 
-F load_config(path:str) -> res<Config,str> !fs
+F load_config(r7:str) -> res<Config,str> !fs
 @0
-  r0:res<tainted<str>,str> = fs.read path
+  r0:res<tainted<str>,str> = fs.read r7
   r1:tainted<str> = try r0 @read_err
   r2:res<Config,str> = json.parse r1
   r3:Config = try r2 @parse_err
   r4:res<Config,str> = ok r3
   ret r4
-@read_err(e:str)
-  r5:res<Config,str> = err e
+@read_err(r8:str)
+  r5:res<Config,str> = err r8
   ret r5
-@parse_err(e:str)
+@parse_err(r9:str)
   r6:res<Config,str> = err "invalid_config"
   ret r6

@@ -39,6 +39,13 @@ pub fn check_with(file: &File, mode: AnnotationMode) -> Vec<Diagnostic> {
     for func in &file.functions {
         for block in &func.blocks {
             for inst in &block.instructions {
+                if let cia_syntax::ast::Opcode::Unknown(name) = &inst.op {
+                    out.push(
+                        Diagnostic::new(Severity::Error, inst.span, code::UNKNOWN_OPCODE,
+                                        vec![("op".to_string(), name.clone())])
+                            .with("hint", "§16.2 lists the v0.1 opcode set; check the spelling"),
+                    );
+                }
                 if inst.ty.is_some() {
                     continue;
                 }
@@ -95,6 +102,7 @@ mod tests {
                     params: vec![],
                     instructions: vec![inst(ty)],
                     terminator: Terminator::Ret(None),
+                    decreases: None,
                     span: Span::new(0, 0, 6, 1),
                 }],
                 span: Span::new(0, 0, 6, 1),

@@ -1,6 +1,7 @@
 .harness/
 target/
 Cargo.lock
+!benches/token-audit/Cargo.lock
 *.swp
 *.swo
 *~

@@ -1,6 +1,3 @@
-# Expected: E|L08|C13|BAD_CHECK_PARAM|value="url; rm -rf /"
-# A check parameter containing shell metacharacters is rejected at parse time.
-
 #cap net
 
 F check_url() -> bool

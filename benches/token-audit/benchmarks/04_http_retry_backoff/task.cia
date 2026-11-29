@@ -1,0 +1,72 @@
+#cap net("api.example.com"),time
+
+#schema HttpResponse {
+  status:i64
+  body:tainted<str>
+}
+
+#why "Fetch URL with bounded exponential backoff on 429/5xx and fast-fail on 4xx"
+F fetch_with_backoff(r0:str, r1:i64, r2:i64) -> res<tainted<str>,str> !net,time
+@0
+  r3:bool = lt r1 1
+  br r3 @bad_args @start
+@bad_args
+  r4:res<tainted<str>,str> = err "invalid_max_attempts"
+  ret r4
+@start
+  jmp @retry(0, r2)
+@retry(r5:i64, r6:i64) decreases sub r1 r5
+  r7:bool = lt r5 r1
+  br r7 @attempt @exhausted
+@attempt
+  r8:res<HttpResponse,str> = net.get_raw r0
+  r9:HttpResponse = try r8 @maybe_sleep(r5, r6)
+  r10:i64 = field r9 "status"
+  r11:bool = ge r10 200
+  r12:bool = lt r10 300
+  r13:bool = and r11 r12
+  br r13 @success @check_retryable
+@success
+  r14:tainted<str> = field r9 "body"
+  r15:res<tainted<str>,str> = ok r14
+  ret r15
+@check_retryable
+  r16:bool = eq r10 429
+  r17:bool = ge r10 500
+  r18:bool = or r16 r17
+  br r18 @maybe_sleep(r5, r6) @client_error
+@client_error
+  r19:res<tainted<str>,str> = err "client_error"
+  ret r19
+@maybe_sleep(r20:i64, r21:i64)
+  r22:i64 = add r20 1
+  r23:bool = lt r22 r1
+  br r23 @do_sleep @exhausted
+@do_sleep
+  _:unit = sys.sleep r21
+  r24:i64 = mul r21 2
+  r25:bool = gt r24 10000
+  br r25 @cap_delay @next_retry(r22, r24)
+@cap_delay
+  jmp @next_retry(r22, 10000)
+@next_retry(r26:i64, r27:i64)
+  jmp @retry(r26, r27)
+@exhausted
+  r28:res<tainted<str>,str> = err "retries_exhausted"
+  ret r28
+
+T verify_retry_fast_fail_and_ok
+#mock net.get_raw "https://api.example.com/missing" -> HttpResponse { status: 404, body: taint "" }
+#mock net.get_raw "https://api.example.com/ok" -> HttpResponse { status: 200, body: taint "ready" }
+@0
+  r0:res<tainted<str>,str> = call fetch_with_backoff("https://api.example.com/missing", 3, 100)
+  r1:bool = is_err r0
+  _:unit = assert.ok r1
+  r2:res<tainted<str>,str> = call fetch_with_backoff("https://api.example.com/ok", 3, 100)
+  r3:tainted<str> = try r2 @tfail
+  r4:res<str,str> = validate r3 "ascii"
+  r5:str = try r4 @tfail
+  _:unit = assert.eq r5 "ready"
+  ret unit
+@tfail(r6:str)
+  trap "unexpected_err"

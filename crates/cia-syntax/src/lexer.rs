@@ -107,13 +107,19 @@ impl<'a> Cursor<'a> {
 }
 
 fn is_decl_boundary(c: &Cursor) -> bool {
-    // `F name(` — single uppercase letter followed by a space and a lowercase identifier
-    c.peek_at(1) == Some(b' ') && c.peek_at(2).map_or(false, |b| b.is_ascii_lowercase())
+    // `F name(` / `F  name(` / `F\tname(` — whitespace, then a lowercase
+    // identifier. Requiring exactly one space silently swallowed whole
+    // declarations; that is a dropped function, not a diagnostic.
+    let mut off = 1;
+    while matches!(c.peek_at(off), Some(b' ') | Some(b'\t')) {
+        off += 1;
+    }
+    off > 1 && c.peek_at(off).map_or(false, |b| b.is_ascii_lowercase())
 }
 
 /// Lex a source string into a flat token stream. Collects all errors rather
 /// than stopping at the first one, so the agent sees every problem in one pass.
-pub fn lex(source: &str) -> Result<Vec<Spanned<Token>>, Vec<Diagnostic>> {
+pub fn lex(source: &str) -> (Vec<Spanned<Token>>, Vec<Diagnostic>) {
     let mut c = Cursor::new(source);
     let mut tokens: Vec<Spanned<Token>> = Vec::new();
     let mut errors: Vec<Diagnostic> = Vec::new();
@@ -149,7 +155,12 @@ pub fn lex(source: &str) -> Result<Vec<Spanned<Token>>, Vec<Diagnostic>> {
             b' ' | b'\t' | b'\r' => { c.bump(); }
 
             b'#' => {
-                let matched = DIRECTIVES.iter().find(|(s, _)| c.starts_with(s));
+                let matched = DIRECTIVES.iter().find(|(s, _)| {
+                    c.starts_with(s)
+                        && !c.peek_at(s.len()).map_or(false, |b| {
+                            b.is_ascii_alphanumeric() || b == b'_'
+                        })
+                });
                 match matched {
                     Some((s, tok)) => {
                         tokens.push(Spanned { token: tok.clone(), span: Span::new(c.i as u32, (c.i + s.len()) as u32, line, col) });
@@ -194,7 +205,7 @@ pub fn lex(source: &str) -> Result<Vec<Spanned<Token>>, Vec<Diagnostic>> {
                 c.advance(digits.len());
             }
 
-            b'0'..=b'9' | b'-' => {
+            b if b.is_ascii_digit() || (b == b'-' && c.peek_at(1) != Some(b'>')) => {
                 let start = c.i;
                 if b == b'-' { c.bump(); }
                 while c.peek().map_or(false, |d| d.is_ascii_digit()) { c.bump(); }
@@ -221,8 +232,24 @@ pub fn lex(source: &str) -> Result<Vec<Spanned<Token>>, Vec<Diagnostic>> {
                     if ch == b'"' { c.bump(); closed = true; break; }
                     if ch == b'\\' {
                         c.bump();
-                        let esc = c.bump().unwrap_or(b'\\');
-                        value.push(match esc { b'n' => '\n', b't' => '\t', b'r' => '\r', b'"' => '"', b'\\' => '\\', other => other as char });
+                        // Read one full char, not one byte: a backslash before a
+                        // multibyte character used to split the UTF-8 sequence and
+                        // panic on the next slice.
+                        let next = source[c.i..].chars().next();
+                        match next {
+                            Some(e) => {
+                                value.push(match e {
+                                    'n' => '\n',
+                                    't' => '\t',
+                                    'r' => '\r',
+                                    '"' => '"',
+                                    '\\' => '\\',
+                                    other => other,
+                                });
+                                c.advance(e.len_utf8());
+                            }
+                            None => break,
+                        }
                         continue;
                     }
                     let ch = source[c.i..].chars().next().unwrap();
@@ -286,5 +313,5 @@ pub fn lex(source: &str) -> Result<Vec<Spanned<Token>>, Vec<Diagnostic>> {
     }
 
     tokens.push(Spanned { token: Token::Eof, span: Span::new(c.i as u32, c.i as u32, c.line, c.col) });
-    if errors.is_empty() { Ok(tokens) } else { Err(errors) }
+    (tokens, errors)
 }

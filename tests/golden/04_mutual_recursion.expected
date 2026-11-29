@@ -1,0 +1,2 @@
+cia check passes
+# note: Mutual recursion. Distinct registers per function; SSA holds.

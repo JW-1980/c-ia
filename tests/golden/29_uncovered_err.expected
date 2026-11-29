@@ -1,0 +1,2 @@
+E|L09|C12|UNCOVERED_ERR_PATH
+# note: try at net.get: the @err edge is never exercised by any T-block.

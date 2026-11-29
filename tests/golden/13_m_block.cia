@@ -1,6 +1,3 @@
-# Expected: cia check passes
-# M block with up and down; @persist schema changes require one (§17).
-
 #cap db("app")
 #schema @persist Record {
   id:i64

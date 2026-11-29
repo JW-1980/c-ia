@@ -1,0 +1,84 @@
+#cap db("rates.sqlite")
+
+#schema Quote {
+sku:str
+qty:i64
+unit:i64
+tenant:str
+}
+
+#schema Rate {
+tier:str
+pct:i64
+}
+
+#why "unit*qty less the tier discount, rounded half-up, capped per tenant"
+F price(r0:Quote, r1:auth<Agent>) -> res<i64,str> !db
+@0
+r2:i64 = field r0 "qty"
+r3:bool = le r2 0
+br r3 @bad_qty @authorize
+@authorize
+r4:auth<Agent> = gate "price_quote" r1
+r5:bool = lt r2 10
+br r5 @small @above_small
+@above_small
+r6:bool = lt r2 100
+br r6 @bulk @partner
+@small
+jmp @lookup("small")
+@bulk
+jmp @lookup("bulk")
+@partner
+jmp @lookup("partner")
+@lookup(r7:str)
+r8:res<opt<Rate>,str> = db.query "SELECT pct FROM rate_by_tier WHERE tier=$1" r7
+r9:opt<Rate> = try r8 @fail
+r10:Rate = need r9 @no_rate
+r11:i64 = field r10 "pct"
+r12:i64 = field r0 "unit"
+r13:i64 = mul r12 r2
+r14:i64 = mul r13 r11
+r15:i64 = add r14 50
+r16:i64 = div r15 100
+r17:i64 = sub r13 r16
+jmp @cap(r17)
+@cap(r18:i64)
+r19:str = field r0 "tenant"
+r20:res<opt<i64>,str> = db.query "SELECT cap FROM tenant_cap WHERE tenant=$1" r19
+r21:opt<i64> = try r20 @fail
+r22:i64 = need r21 @no_cap
+r23:bool = gt r18 r22
+br r23 @clamped(r22) @emit_amount(r18)
+@clamped(r24:i64)
+jmp @emit_amount(r24)
+@emit_amount(r25:i64)
+_:unit = emit info r25
+r26:res<i64,str> = ok r25
+ret r26
+@bad_qty
+r27:res<i64,str> = err "bad_qty"
+ret r27
+@no_rate
+r28:res<i64,str> = err "unknown_tier"
+ret r28
+@no_cap
+r29:res<i64,str> = err "missing_tenant_cap"
+ret r29
+@fail(r30:str)
+r31:res<i64,str> = err r30
+ret r31
+
+T partner_tier_and_cap
+#mock db.query "SELECT pct FROM rate_by_tier WHERE tier=$1" -> some(Rate { tier: "partner", pct: 10 })
+#mock db.query "SELECT cap FROM tenant_cap WHERE tenant=$1" -> some(5000)
+#mock gate -> minted
+@0
+r0:Quote = new Quote { sku: "SKU1", qty: 100, unit: 100, tenant: "t1" }
+r1:auth<Agent> = call minted()
+r2:res<i64,str> = call price(r0, r1)
+r3:i64 = try r2 @tfail
+_:unit = assert.eq r3 5000
+ret unit
+@tfail(r4:str)
+trap "unexpected_err"

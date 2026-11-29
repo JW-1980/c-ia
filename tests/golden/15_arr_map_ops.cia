@@ -1,15 +1,12 @@
-# Expected: cia check passes
-# arr.get returns opt<T>; need handles absence.
-
-F group_count(items:arr<str>) -> i64
+F group_count(r8:arr<str>) -> i64
 @0
   jmp @loop(0, 0)
-@loop(acc:i64, i:i64)
-  r0:i64 = len items
-  r1:bool = ge i r0
+@loop(r9:i64, r10:i64)
+  r0:i64 = len r8
+  r1:bool = ge r10 r0
   br r1 @done @body
 @body
-  r2:opt<str> = arr.get items i
+  r2:opt<str> = arr.get r8 i
   r3:str = need r2 @done
   r4:bool = eq r3 "x"
   r5:i64 = add acc 1
@@ -17,8 +14,8 @@ F group_count(items:arr<str>) -> i64
   br r4 @bump @skip(r5)
 @bump
   jmp @loop(r5, r6)
-@skip(next:i64)
+@skip(r11:i64)
   r7:i64 = add i 1
-  jmp @loop(next, r7)
+  jmp @loop(r11, r7)
 @done
   ret acc

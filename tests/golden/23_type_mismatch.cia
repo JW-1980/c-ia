@@ -1,11 +1,8 @@
-# Expected: E|L10|C12|TYPE_MISMATCH|op=add|arg1=r0:str|arg2=r1:str|valid=[i64,f64]
-# add on str registers.
-
 #cap env
 
-F bad_add(a:str, b:str) -> i64
+F bad_add(r3:str, r4:str) -> i64
 @0
-  r0:str = a
-  r1:str = b
+  r0:str = r3
+  r1:str = r4
   r2:i64 = add r0 r1
   ret r2

@@ -1,11 +1,8 @@
-# Expected: E|L14|C01|INVARIANT|expr="call compute(1)"
-# An oracle invariant must be pure; it may not call a function.
-
 #cap env
 
-F compute(x:i64) -> i64
+F compute(r1:i64) -> i64
 @0
-  r0:i64 = add x 1
+  r0:i64 = add r1 1
   ret r0
 
 O compute

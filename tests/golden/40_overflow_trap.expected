@@ -1,0 +1,2 @@
+runtime trap — FAIL|L10|C12|ARITH_OVERFLOW|op=add|a=9223372036854775807|b=1
+# note: i64 overflow traps (§28.1). cia check passes; cia test traps.

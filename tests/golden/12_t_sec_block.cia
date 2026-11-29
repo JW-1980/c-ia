@@ -1,11 +1,8 @@
-# Expected: cia check passes
-# T#sec is a security self-test. Still a self-test, never an oracle.
-
 #cap net("example.test")
 
-F fetch_status(url:str) -> res<i64,str> !net
+F fetch_status(r1:str) -> res<i64,str> !net
 @0
-  r0:res<i64,str> = net.get url
+  r0:res<i64,str> = net.get r1
   ret r0
 
 T test_fetch #sec
@@ -15,5 +12,5 @@ T test_fetch #sec
   r1:i64 = try r0 @err
   _:unit = assert.eq r1 200
   ret unit
-@err(e:str)
+@err(r2:str)
   trap "unexpected_err"

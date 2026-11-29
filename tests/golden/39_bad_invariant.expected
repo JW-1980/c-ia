@@ -1,0 +1,2 @@
+E|L14|C01|INVARIANT|expr="call compute(1)"
+# note: An oracle invariant must be pure; it may not call a function.

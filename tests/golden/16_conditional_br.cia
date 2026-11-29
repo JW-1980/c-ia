@@ -1,12 +1,9 @@
-# Expected: cia check passes
-# br takes a bool; both targets are parameterised labels.
-
-F classify(x:i64, y:i64) -> str
+F classify(r2:i64, r3:i64) -> str
 @0
-  r0:bool = ge x y
+  r0:bool = ge r2 r3
   br r0 @ge @lt
 @ge
-  r1:bool = eq x y
+  r1:bool = eq r2 r3
   br r1 @eq @gt
 @eq
   ret "equal"

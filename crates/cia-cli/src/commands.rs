@@ -2,11 +2,11 @@
 
 use anyhow::Result;
 
-pub fn check(path: &str) -> Result<()> {
+pub fn check(path: &str, infer: bool) -> Result<()> {
     let source = std::fs::read_to_string(path)?;
-    match cia_verify::check_source(&source) {
+    match cia_verify::check_source_with(&source, infer) {
         Ok(file) => {
-            println!("TEST|pass=1/1|fns={}|tests={}", file.functions.len(), file.tests.len());
+            let _ = file;
             Ok(())
         }
         Err(diags) => {

@@ -1,0 +1,163 @@
+#cap db("ledger.sqlite")
+
+#schema Usage {
+model:str
+input:i64
+cache_write:i64
+cache_read:i64
+output:i64
+verified:bool
+}
+
+#schema Price {
+model:str
+input:i64
+cache_write:i64
+cache_read:i64
+output:i64
+}
+
+#why "price one usage row in micro-USD, rejecting impossible token buckets"
+F cost_usage(r0:Usage, r1:Price) -> res<i64,str>
+@0
+r2:i64 = field r0 "input"
+r3:i64 = field r0 "cache_write"
+r4:i64 = field r0 "cache_read"
+r5:i64 = field r0 "output"
+r6:i64 = add r3 r4
+r7:bool = gt r6 r2
+br r7 @bad @signs
+@signs
+r8:bool = lt r2 0
+r9:bool = lt r5 0
+r10:bool = or r8 r9
+br r10 @bad @sum
+@sum
+r11:i64 = field r1 "input"
+r12:i64 = field r1 "cache_write"
+r13:i64 = field r1 "cache_read"
+r14:i64 = field r1 "output"
+r15:i64 = mul r2 r11
+r16:i64 = mul r3 r12
+r17:i64 = mul r4 r13
+r18:i64 = mul r5 r14
+r19:i64 = add r15 r16
+r20:i64 = add r19 r17
+r21:i64 = add r20 r18
+r22:i64 = div r21 1000000
+r23:res<i64,str> = ok r22
+ret r23
+@bad
+r24:res<i64,str> = err "bad_usage"
+ret r24
+
+#why "find a price row by model; a missing row is unpriceable, never free"
+F find_price(r0:arr<Price>, r1:str) -> opt<Price>
+@0
+r2:i64 = len r0
+jmp @scan(0)
+@scan(r3:i64)
+r4:bool = lt r3 r2
+br r4 @body @missing
+@body
+r5:opt<Price> = arr.get r0 r3
+r6:Price = need r5 @more
+r7:str = field r6 "model"
+r8:bool = eq r7 r1
+br r8 @found(r6) @more
+@more
+r9:i64 = add r3 1
+jmp @scan(r9)
+@found(r10:Price)
+r11:opt<Price> = some r10
+ret r11
+@missing
+r12:opt<Price> = none
+ret r12
+
+#why "one cost per usage row, in input order; unpriced model aborts the batch"
+F cost_batch(r0:arr<Usage>, r1:arr<Price>) -> res<arr<i64>,str>
+@0
+r2:arr<i64> = arr.new
+r3:i64 = len r0
+jmp @loop(0, r2)
+@loop(r4:i64, r5:arr<i64>)
+r6:bool = lt r4 r3
+br r6 @body @done(r5)
+@body
+r7:opt<Usage> = arr.get r0 r4
+r8:Usage = need r7 @next(r5)
+r9:str = field r8 "model"
+r10:opt<Price> = call find_price(r1, r9)
+r11:Price = need r10 @unpriced
+r12:res<i64,str> = call cost_usage(r8, r11)
+r13:i64 = try r12 @fail
+r14:arr<i64> = arr.push r5 r13
+jmp @next(r14)
+@next(r15:arr<i64>)
+r16:i64 = add r4 1
+jmp @loop(r16, r15)
+@done(r17:arr<i64>)
+r18:res<arr<i64>,str> = ok r17
+ret r18
+@unpriced
+r19:res<arr<i64>,str> = err "unpriced_model"
+ret r19
+@fail(r20:str)
+r21:res<arr<i64>,str> = err r20
+ret r21
+
+#why "total micro-USD divided by verified passes; no passes is an error"
+F cost_per_pass(r0:arr<Usage>, r1:arr<Price>) -> res<i64,str>
+@0
+r2:res<arr<i64>,str> = call cost_batch(r0, r1)
+r3:arr<i64> = try r2 @fail
+r4:i64 = len r0
+jmp @sum(0, 0, 0)
+@sum(r5:i64, r6:i64, r7:i64)
+r8:bool = lt r5 r4
+br r8 @body @done(r6, r7)
+@body
+r9:opt<i64> = arr.get r3 r5
+r10:i64 = need r9 @next(r6, r7)
+r11:opt<Usage> = arr.get r0 r5
+r12:Usage = need r11 @next(r6, r7)
+r13:bool = field r12 "verified"
+r14:i64 = add r6 r10
+r15:i64 = add r7 1
+br r13 @counted(r14, r15) @next(r14, r7)
+@counted(r16:i64, r17:i64)
+jmp @next(r16, r17)
+@next(r18:i64, r19:i64)
+r20:i64 = add r5 1
+jmp @sum(r20, r18, r19)
+@done(r21:i64, r22:i64)
+r23:bool = eq r22 0
+br r23 @nopass @divide(r21, r22)
+@divide(r24:i64, r25:i64)
+r26:i64 = div r24 r25
+r27:res<i64,str> = ok r26
+ret r27
+@nopass
+r28:res<i64,str> = err "no_passing_tasks"
+ret r28
+@fail(r29:str)
+r30:res<i64,str> = err r29
+ret r30
+
+T prices_usage_and_divides_by_passes
+@0
+r0:Usage = new Usage { model: "m", input: 1000, cache_write: 0, cache_read: 0, output: 500, verified: true }
+r1:Usage = new Usage { model: "m", input: 1000, cache_write: 0, cache_read: 0, output: 500, verified: false }
+r2:Price = new Price { model: "m", input: 2000000, cache_write: 2500000, cache_read: 100000, output: 10000000 }
+r3:arr<Usage> = arr.new
+r4:arr<Usage> = arr.push r3 r0
+r5:arr<Usage> = arr.push r4 r1
+r6:arr<Price> = arr.new
+r7:arr<Price> = arr.push r6 r2
+r8:res<i64,str> = call cost_per_pass(r5, r7)
+r9:i64 = try r8 @tfail
+_:unit = assert.eq r9 14000
+ret unit
+@tfail(r10:str)
+trap "unexpected_err"

@@ -1,9 +1,6 @@
-# Expected: cia check passes
-# ? is sugar for try. Both forms parse to Opcode::Try.
-
-F unwrap_or(x:res<i64,str>) -> i64
+F unwrap_or(r1:res<i64,str>) -> i64
 @0
-  r0:i64 = ? x @fallback
+  r0:i64 = try r1 @fallback
   ret r0
-@fallback(e:str)
+@fallback(r2:str)
   ret 0

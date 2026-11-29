@@ -1,0 +1,2 @@
+E|L10|C03|SSA_VIOLATION|reg=r3
+# note: r3 is assigned twice.

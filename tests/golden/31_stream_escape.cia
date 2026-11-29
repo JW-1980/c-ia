@@ -1,9 +1,6 @@
-# Expected: E|L08|C20|STREAM_ESCAPE
-# A stream handle cannot be returned.
-
 #cap fs("data")
 
-F bad_return(path:str) -> stream<i64> !fs
+F bad_return(r1:str) -> stream<i64> !fs
 @0
-  r0:stream<i64> = fs.read_stream path
+  r0:stream<i64> = fs.read_stream r1
   ret r0

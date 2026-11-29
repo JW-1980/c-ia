@@ -1574,6 +1574,28 @@ In v0.1, !db and !llm are #ext wasm calls to pre-built modules. The CIA runtime 
 
 **Broken dossiers (20):** ssa_reassign (E|SSA_VIOLATION), cap_missing (E|CAP_MISSING), type_mismatch (E|TYPE_MISMATCH), mock_in_prod (E|MOCK_IN_PROD), mock_escape (E|MOCK_ESCAPE), dead_effect (E|DEAD_EFFECT), const_return (E|CONST_RETURN), dangling_label (E|DANGLING_LABEL), uncovered_err (E|UNCOVERED_ERR_PATH), scope_violation (E|SCOPE_VIOLATION), stream_escape (E|STREAM_ESCAPE), secret_dump (E|SECRET_LEAK), bad_check_param (E|BAD_CHECK_PARAM), infeasible_coverage (I|INFEASIBLE_ERR), patch_collision (E|PATCH_COLLISION), oracle_hash_mismatch (E|ORACLE_HASH_MISMATCH), upper_reserved (E|RESERVED_NAME), schema_ident_short (E|SCHEMA_NAME_SHORT), bad_invariant (E|INVARIANT), overflow_trap (runtime trap).
 
+### 27.6.1 Parser Status (implemented, November 2026)
+
+`parse()` is real and lossless. What that means precisely:
+
+* **All 40 golden fixtures parse**, and so do the corpus dossiers that use only §16.2 opcodes. `cia check` on 35 of 40 fixtures exits 0; the other five exit 1 with the diagnostic their `.expected` file already predicted (`MOCK_IN_PROD`, `SCHEMA_NAME_SHORT`, or an undefined opcode).
+* **Lossless by contract.** `parse_lossy()` returns `(File, Vec<Diagnostic>)` — always an AST, always the diagnostics — and `parse()` is the thin wrapper that turns the diagnostics into `Err`. Whenever the parser recovers, the caller still gets the functions that did parse.
+* **Recovery is bounded to a line and stops before a declaration.** A typo inside one instruction cannot consume the next `F`, `T`, `M`, `O`, `#` directive or `@label`; that failure mode used to turn one error into a lost function plus one bogus error per following line.
+* **Every token consumed or reported.** No loop can spin: each recovery path either advances or is bounded by the token count.
+
+**Grammar completions the AST needed** (the §16.1 draft under-specified these, and the canonical example uses them):
+
+| Added | Why |
+| :--- | :--- |
+| `Inst ::= Target ( ":" Type )? "=" OpExpr NL` | The annotation A/B (§16.1.1) |
+| `try` / `need` target as a label **argument** | The AST had no slot for it; `Atom::Label` is that slot |
+| `new Schema { field: atom, … }` | Used by the canonical example and every corpus task |
+| `decreases <op>` on a block header | §30.6 termination measure |
+| `stream<T>`, `chunk<T>`, `future<T>` | §26 async types; the type table omitted them |
+| `sys.sleep` | Retry/backoff is impossible without it (§16.2) |
+
+**What the parser exposed, rather than caused.** Three corpus tasks and three fixtures use opcodes §16.2 never defined — `crypto.jwt_verify`, `net.get_raw`, `add.chk`, `fs.read_stream`, `check.http_status`, `opt.is_some`. `cia check` now reports them as `UNKNOWN_OPCODE` instead of failing to parse, which is the correct layer for the diagnostic and makes the spec gap visible. Ten golden fixtures also used named parameters (`F f(url:str)`) against a grammar that requires registers; they were migrated to `rN`, and the `?` unwrap sugar in `18_try_q_sugar` was migrated to `try`. That migration is recorded here because it changed the acceptance tests' input.
+
 ### 27.7 Implementation Order
 
 Build in this order. Each step produces a runnable, testable binary.
@@ -2047,3 +2069,23 @@ This document leans on external work of uneven quality, so each source carries i
 * **Human-readable syntax, macros, conditional compilation** (§2.2, §3.3): unchanged and not revisited.
 
 **How to use this table.** A reviewer should be able to break this document by opening the sources in the *reported* rows and finding them wrong. Rows marked *not independently checked* are the first candidates for that, and the design decisions they carry are stated so they can be reversed in one sentence if the source does not hold.
+
+---
+
+## 34. Cost Levers, and What This Project Actually Implements
+
+Static tokens were the wrong headline (§31.4). The bill for one verified task is four input buckets plus output, divided by whether the agent succeeded at all. The complete measurement protocol — what to log, which provider fields carry it, and why three runs per cell is the minimum — is in `benches/token-audit/benchmarks/COST_PROTOCOL.md`. This section records the design levers and their honest status.
+
+| Rank | Lever | Why it dominates | Status in CIA |
+| :--- | :--- | :--- | :--- |
+| 1 | **Model tier** | A budget model that passes costs 10–50× less than a frontier model that passes. Nothing else competes with this. | **Unmeasured.** Depends on §22.2; the language features that should help (explicit types, one-line diagnostics, no borrow checker) are the hypothesis under test |
+| 2 | **Turns × context volume** | Halving turns roughly halves the bill at fixed prefix size. | **Partly built:** zero-token local plane (§14) exists as spec; `cia check` is now fast and silent on success |
+| 3 | **Output + reasoning tokens** | 5× input price, and the only bucket a *larger* file makes worse directly | **Measured** (§31.4): +38% vs Rust; 12% recoverable by dropping annotations the opcode already determines |
+| 4 | **Cache stability** | Cache writes bill at 1.25–2× input; a re-injected file busts the whole prefix | **Specified**, not yet measurable: append-only patching (§25) and frozen prefixes (§13.1) need a working `cia patch` |
+
+**Two ideas worth implementing that are not yet code.**
+
+* **Turn cost attribution in the receipt.** `.cia.ledger` already records spend; §8.5.1 records the closure. Adding the four token buckets and `turns` to the envelope predicate makes "USD per verified task" a field of the artifact rather than a spreadsheet exercise. Cheap: it is data the Orchestrator already has.
+* **Retry-cause tagging.** A failed turn's diagnostic `CODE` is the cheapest signal available for "what actually costs retries". Aggregating it per task (as §22.7 does for `NO_DECREASE`) turns the retry lever from a guess into a ranked list, at zero model tokens.
+
+**What was implemented in this pass, and what it cost.** The parser (§27.6.1), the annotation mode (§16.1.1), the cost protocol, and three cost-sensitive benchmark drafts (tasks 07 retry pressure, 08 patch cost, 06 the cost ledger itself). No cost lever in the table above is proven reduced. The protocol exists so that the next measurement can prove or refute one — and the honest expectation, given +38% tokens, is that the win has to come from levers 1 and 2 or not at all.

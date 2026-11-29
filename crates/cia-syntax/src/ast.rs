@@ -104,6 +104,9 @@ pub struct Block {
     pub params: Vec<(Reg, Type)>,
     pub instructions: Vec<Instruction>,
     pub terminator: Terminator,
+    /// `decreases <op>` on a block header — the termination measure (§30.6).
+    /// None means no measure was declared, which v0.2 rejects on a back edge.
+    pub decreases: Option<(Opcode, Vec<Atom>)>,
     pub span: Span,
 }
 
@@ -157,6 +160,8 @@ pub enum Opcode {
     ArrNew, ArrPush, ArrGet,
     MapNew, MapGet, MapSet,
     Field(String),
+    /// `new SchemaName { f: atom, ... }` — struct construction (§16.2).
+    New(String),
     JsonParse(String),   // arg = schema name
     JsonDump,
     JsonQuery,
@@ -175,6 +180,8 @@ pub enum Opcode {
     FsRead, FsWrite, FsList, FsExists,
     DbQuery, DbExec,
     SysSecret, SysEnv, SysTime, SysExit,
+    /// `sys.sleep <ms>` — bounded sleep inside a retry loop (§16.2, §30.6).
+    SysSleep,
     LlmCall,
     Gate, Ask, Emit,
 
@@ -183,6 +190,10 @@ pub enum Opcode {
 
     // Test-only (legal only inside T-blocks)
     AssertEq, AssertNe, AssertLt, AssertGt,
+
+    // Parser-only: an opcode the grammar does not define. Always accompanied
+    // by `E|UNKNOWN_OPCODE`, so no pass downstream can mistake it for real.
+    Unknown(String),
 }
 
 impl Opcode {
@@ -201,6 +212,7 @@ impl Opcode {
             Opcode::ArrNew => "arr.new", Opcode::ArrPush => "arr.push", Opcode::ArrGet => "arr.get",
             Opcode::MapNew => "map.new", Opcode::MapGet => "map.get", Opcode::MapSet => "map.set",
             Opcode::Field(_) => "field",
+            Opcode::New(_) => "new",
             Opcode::JsonParse(_) => "json.parse", Opcode::JsonDump => "json.dump", Opcode::JsonQuery => "json.query",
             Opcode::StrFmt => "str.fmt", Opcode::StrSplit => "str.split", Opcode::StrMatch => "str.match",
             Opcode::Try => "try", Opcode::Need => "need",
@@ -209,13 +221,15 @@ impl Opcode {
             Opcode::NetGet => "net.get", Opcode::NetPost => "net.post", Opcode::NetReq => "net.req",
             Opcode::FsRead => "fs.read", Opcode::FsWrite => "fs.write", Opcode::FsList => "fs.list", Opcode::FsExists => "fs.exists",
             Opcode::DbQuery => "db.query", Opcode::DbExec => "db.exec",
-            Opcode::SysSecret => "sys.secret", Opcode::SysEnv => "sys.env", Opcode::SysTime => "sys.time", Opcode::SysExit => "sys.exit",
+            Opcode::SysSecret => "sys.secret",
+            Opcode::SysSleep => "sys.sleep", Opcode::SysEnv => "sys.env", Opcode::SysTime => "sys.time", Opcode::SysExit => "sys.exit",
             Opcode::LlmCall => "llm.call",
             Opcode::Gate => "gate", Opcode::Ask => "ask", Opcode::Emit => "emit",
             Opcode::UiBox => "ui.box", Opcode::UiText => "ui.text", Opcode::UiInput => "ui.input",
             Opcode::UiBtn => "ui.btn", Opcode::UiBind => "ui.bind",
             Opcode::AssertEq => "assert.eq", Opcode::AssertNe => "assert.ne",
             Opcode::AssertLt => "assert.lt", Opcode::AssertGt => "assert.gt",
+            Opcode::Unknown(_) => "?",
         }
     }
 
@@ -226,6 +240,7 @@ impl Opcode {
             Opcode::FsRead | Opcode::FsWrite | Opcode::FsList | Opcode::FsExists => Some("fs"),
             Opcode::DbQuery | Opcode::DbExec => Some("db"),
             Opcode::SysSecret | Opcode::SysEnv | Opcode::SysTime | Opcode::SysExit => Some("env"),
+            Opcode::SysSleep => Some("sys"),
             Opcode::LlmCall => Some("llm"),
             Opcode::Gate | Opcode::Ask | Opcode::Emit => Some("sup"),
             Opcode::ExtCall(_) => Some("wasm"), // refined by verifier using the #ext decl
@@ -251,12 +266,19 @@ pub enum Atom {
     Bool(bool),
     Str(String),
     Unit,
+    /// A bare label used as an argument: the target of `try` / `need` (§16.2).
+    /// Terminators carry their own `JumpTarget`; this exists because those two
+    /// opcodes name a label in argument position.
+    Label(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     I64, F64, Bool, Str, Bytes, Unit,
     Arr(Box<Type>),
+    Stream(Box<Type>),
+    Chunk(Box<Type>),
+    Future(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),

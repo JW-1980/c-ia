@@ -1,0 +1,2 @@
+E|L08|C13|BAD_CHECK_PARAM|value="url; rm -rf /"
+# note: A check parameter containing shell metacharacters is rejected at parse time.

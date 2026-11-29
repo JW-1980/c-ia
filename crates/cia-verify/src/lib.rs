@@ -29,9 +29,19 @@ pub fn verify_with(file: &File, mode: types::AnnotationMode) -> Vec<Diagnostic> 
 
 /// Parse and verify a source string in one call.
 pub fn check_source(source: &str) -> Result<File, Vec<Diagnostic>> {
+    check_source_with(source, false)
+}
+
+/// Parse and verify in one call, with the annotation policy from `--infer`.
+pub fn check_source_with(source: &str, infer: bool) -> Result<File, Vec<Diagnostic>> {
+    let mode = if infer {
+        types::AnnotationMode::Infer
+    } else {
+        types::AnnotationMode::Required
+    };
     match cia_syntax::parser::parse(source) {
         Ok(file) => {
-            let diags = verify(&file);
+            let diags = verify_with(&file, mode);
             let has_error = diags.iter().any(|d| d.severity == cia_syntax::diag::Severity::Error);
             if has_error { Err(diags) } else { Ok(file) }
         }

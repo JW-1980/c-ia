@@ -1,7 +1,4 @@
-# Expected: E|L06|C30|CAP_UNDECLARED|mod=net
-# net.get without #cap net.
-
-F fetch(url:str) -> res<str,str>
+F fetch(r1:str) -> res<str,str>
 @0
-  r0:res<tainted<str>,str> = net.get url
+  r0:res<tainted<str>,str> = net.get r1
   ret r0

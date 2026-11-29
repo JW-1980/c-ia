@@ -1,0 +1,74 @@
+#cap net("api.example.com"),db("sync.sqlite")
+
+#schema Item {
+id:i64
+name:str
+}
+
+#schema Page {
+items:arr<Item>
+next:str
+}
+
+#why "fetch one page, one 300ms retry, second failure is fatal"
+F fetch_page(r0:str) -> res<Page,str> !net
+@0
+r1:res<Page,str> = net.get r0
+r2:res<Page,str> = try r1 @retry
+ret r2
+@retry(r3:str)
+_:unit = sys.sleep 300
+r4:res<Page,str> = net.get r0
+ret r4
+
+#why "resume from the stored cursor, dedupe by id, stop at the first bad page"
+F sync(r0:str, r1:str) -> res<i64,str> !net,db
+@0
+r2:res<opt<str>,str> = db.query "SELECT cursor FROM sync_state WHERE name=$1" r0
+r3:opt<str> = try r2 @fail
+r4:str = need r3 @fresh
+jmp @page(r4, 0)
+@fresh
+jmp @page(r1, 0)
+@page(r5:str, r6:i64)
+r7:res<Page,str> = call fetch_page(r5)
+r8:Page = try r7 @broken
+r9:arr<Item> = field r8 "items"
+r10:str = json.dump r9
+r11:res<i64,str> = db.exec "INSERT OR IGNORE INTO items(id,name) SELECT json_extract(value,'$.id'), json_extract(value,'$.name') FROM json_each($1)" r10
+r12:i64 = try r11 @fail
+r13:i64 = len r9
+r14:i64 = sub r13 r12
+_:unit = emit info r14
+r15:i64 = add r6 r12
+r16:str = field r8 "next"
+r17:i64 = len r16
+r18:bool = gt r17 0
+br r18 @more(r16, r15) @done(r15)
+@more(r19:str, r20:i64)
+r21:res<i64,str> = db.exec "UPDATE sync_state SET cursor=$1 WHERE name=$2" r19 r0
+r22:i64 = try r21 @fail
+jmp @page(r19, r20)
+@done(r23:i64)
+r24:res<i64,str> = db.exec "UPDATE sync_state SET cursor='' WHERE name=$1" r0
+r25:i64 = try r24 @fail
+ret r23
+@broken(r26:str)
+r27:res<i64,str> = db.exec "UPDATE sync_state SET last_error=$1 WHERE name=$2" r26 r0
+r28:i64 = try r27 @fail
+r29:res<i64,str> = err r26
+ret r29
+@fail(r30:str)
+r31:res<i64,str> = err r30
+ret r31
+
+T resumed_page_inserts_without_duplicates
+#mock db.query -> none
+#mock net.get -> page_empty
+@0
+r0:res<i64,str> = call sync("main", "https://api.example.com/p1")
+r1:i64 = try r0 @tfail
+_:unit = assert.eq r1 3
+ret unit
+@tfail(r2:str)
+trap "unexpected_err"

@@ -8,7 +8,7 @@ use clap::Parser;
 fn main() {
     let args = Cli::parse();
     let result = match args.command {
-        Commands::Check { path } => cia_cli::commands::check(&path),
+        Commands::Check { path, infer } => cia_cli::commands::check(&path, infer),
         Commands::Test { path, mutate } => cia_cli::commands::test(&path, mutate),
         Commands::Fuzz { path, seconds } => cia_cli::commands::fuzz(path, seconds),
         Commands::Patch { path, patch } => cia_cli::commands::patch(&path, &patch),

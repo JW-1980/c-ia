@@ -1,0 +1,2 @@
+cia check passes
+# note: Mock with a lambda body: r13 is bound by the target, body is pure.

@@ -1,6 +1,3 @@
-# Expected: E|L13|C24|MOCK_ESCAPE|effect=net
-# Mock body calls an effect opcode; lambda bodies must be pure.
-
 #cap net("example.test")
 
 F fetch() -> res<str,str> !net

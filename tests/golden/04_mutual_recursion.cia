@@ -1,26 +1,23 @@
-# Expected: cia check passes
-# Mutual recursion. Distinct registers per function; SSA holds.
-
-F even(n:i64) -> bool
+F even(r4:i64) -> bool
 @0
   r0:i64 = 0
-  r1:bool = eq r0 n
+  r1:bool = eq r0 r4
   br r1 @yes @check
 @yes
   ret true
 @check
-  r2:i64 = sub n 1
+  r2:i64 = sub r4 1
   r3:bool = call odd(r2)
   ret r3
 
-F odd(n:i64) -> bool
+F odd(r4:i64) -> bool
 @0
   r0:i64 = 0
-  r1:bool = eq r0 n
+  r1:bool = eq r0 r4
   br r1 @no @check
 @no
   ret false
 @check
-  r2:i64 = sub n 1
+  r2:i64 = sub r4 1
   r3:bool = call even(r2)
   ret r3

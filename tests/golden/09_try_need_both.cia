@@ -1,14 +1,11 @@
-# Expected: cia check passes
-# try targets declare exactly one str param; need targets declare none.
-
 #cap net("example.com"),fs("data")
 
-F load_or_default(url:str, path:str) -> str !net,fs
+F load_or_default(r11:str, r12:str) -> str !net,fs
 @0
-  r0:res<tainted<str>,str> = net.get url
+  r0:res<tainted<str>,str> = net.get r11
   r1:tainted<str> = try r0 @net_err
   r2:str = validate r1 "nonempty"
-  r3:res<tainted<str>,str> = fs.read path
+  r3:res<tainted<str>,str> = fs.read r12
   r4:tainted<str> = try r3 @fs_err
   r5:str = validate r4 "nonempty"
   r6:i64 = len r2
@@ -18,10 +15,10 @@ F load_or_default(url:str, path:str) -> str !net,fs
   ret r2
 @use_fs
   ret r5
-@net_err(e:str)
-  r8:res<tainted<str>,str> = fs.read path
+@net_err(r13:str)
+  r8:res<tainted<str>,str> = fs.read r12
   r9:tainted<str> = try r8 @fs_err
   r10:str = validate r9 "nonempty"
   ret r10
-@fs_err(e:str)
+@fs_err(r14:str)
   ret "default"

@@ -1,6 +1,3 @@
-# Expected: cia check passes
-# gate suspends and resumes on ALLOW; ask binds a str.
-
 #cap net("api.example.com"),sup
 
 F deploy() -> res<i64,str> !net,sup

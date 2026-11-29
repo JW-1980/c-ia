@@ -1,6 +1,3 @@
-# Expected: E|L10|C03|SSA_VIOLATION|reg=r3
-# r3 is assigned twice.
-
 #cap env
 
 F bad() -> i64
