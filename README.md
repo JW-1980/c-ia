@@ -48,8 +48,11 @@ RUSTFLAGS="-L $PREFIX/lib -L $PREFIX/aarch64-linux-android/lib" cargo build --wo
 ```
 
 **Current status:** `cargo check --workspace` and `cargo build --workspace`
-both pass. `cia --version` prints `cia 0.1.0`. The lexer is implemented; the
-parser, verifier passes, and interpreter are stubs. `cia check` on a golden
+both pass, and `cargo test --workspace` is green. `cia --version` prints
+`cia 0.1.0`. The lexer, typed AST, diagnostic format and the verifier's
+assignment-annotation pass (`TYPE_ANNOTATION_REQUIRED`, FDD §16.1.1) are
+implemented and tested; the parser, the SSA/type/#cap passes proper, and the
+interpreter are stubs. `cia check` on a golden
 fixture currently emits parse errors because the fixtures use `# Expected:`
 comment headers, which are not CIA syntax — CIA has no comment form other
 than `#why` (§3.3). That mismatch is the next thing to fix when implementing

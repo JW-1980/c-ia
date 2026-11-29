@@ -13,9 +13,15 @@ use cia_syntax::ast::File;
 use cia_syntax::diag::{self, Diagnostic};
 
 pub fn verify(file: &File) -> Vec<Diagnostic> {
+    verify_with(file, types::AnnotationMode::Required)
+}
+
+/// Same as [`verify`], with the assignment-annotation policy exposed so the
+/// `--infer` A/B mode (§16.1.1, §22.6) can reuse one binary and one verifier.
+pub fn verify_with(file: &File, mode: types::AnnotationMode) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(ssa::check(file));
-    out.extend(types::check(file));
+    out.extend(types::check_with(file, mode));
     out.extend(caps::check(file));
     diag::sort(&mut out);
     out

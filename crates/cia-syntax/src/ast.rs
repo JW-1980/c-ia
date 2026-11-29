@@ -111,7 +111,14 @@ pub struct Block {
 pub struct Instruction {
     /// `Some(reg)` for `rN:T = ...`, `None` for `_:T = ...`
     pub target: Option<Reg>,
-    pub ty: Type,
+    /// The assignment's declared type.
+    ///
+    /// Syntactically optional since the v0.1 grammar (FDD §16.1.1), because the
+    /// later `--infer` A/B mode must parse the same dossiers (FDD §22.6).
+    /// Semantically **required** in v0.1: `cia-verify` rejects `None` with
+    /// `E|TYPE_ANNOTATION_REQUIRED`. The parser never infers a type — a silent
+    /// default there would hide exactly the error the annotation exists to catch.
+    pub ty: Option<Type>,
     pub op: Opcode,
     pub args: Vec<Atom>,
     pub span: Span,

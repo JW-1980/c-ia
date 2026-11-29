@@ -59,7 +59,7 @@ Its thesis is **Enforcement over Prose**: wherever a rule can be checked mechani
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | 0 — Language core | Grammar (§16.1), opcode table (§16.2), minimal program (§16.3) and canonical example (§16.4) as the acceptance tests | Frozen by this document |
-| 1 — `cia check` | Lexer, LL(1) parser, type check, SSA check, security types, one locked diagnostic format | In progress — lexer, AST and diagnostic types exist; parser and all three verifier passes are stubs (§27.7) |
+| 1 — `cia check` | Lexer, LL(1) parser, type check, SSA check, security types, one locked diagnostic format | In progress — lexer, AST, diagnostic types and the annotation pass (`TYPE_ANNOTATION_REQUIRED`, §16.1.1) exist and are tested; the parser and the SSA/type/#cap passes proper are stubs (§27.7) |
 | 2 — `cia test` | Bytecode interpreter, `T`-blocks, `#mock`, `assert.*`, non-vacuity | Not started |
 | 3 — Tokenizer benchmark | §22.1 — replaces every hypothesis in §13 with numbers | **Partially done** — 8 vocabularies, 5 tasks, 3 languages measured (§31.4). Result: CIA +38% vs Rust, gate `RETHINK`; retry and cache halves unmeasured |
 | 4 — Sandbox | `#cap` ∩ policy, deterministic limits, OS-enforced scope lock | Not started |
@@ -430,6 +430,7 @@ See §8.5. Issued only by the Orchestrator.
 | Code | Sev | Meaning |
 | :--- | :--- | :--- |
 | `TYPE_MISMATCH` | E | Register used where a different type is required. |
+| `TYPE_ANNOTATION_REQUIRED` | E | Assignment has no `:Type` and the verifier is in v0.1 mode. `--infer` downgrades this to an inference attempt (§16.1.1). |
 | `SSA_VIOLATION` | E | Register assigned more than once. |
 | `USE_BEFORE_DEF` | E | Register read before its unique definition. |
 | `LABEL_ARITY` | E | Jump passes wrong number of arguments to a parameterised label. |
@@ -724,7 +725,9 @@ Block       ::= LABEL BlockParams? NL Inst* Terminator ;
 BlockParams ::= "(" ParamList ")" ;
 
 (* --- Instructions --------------------------------------------------------- *)
-Inst        ::= Target ":" Type "=" OpExpr NL ;
+Inst        ::= Target ( ":" Type )? "=" OpExpr NL ;   (* annotation optional in
+               syntax, required by v0.1 verification — see §16.1.1. LL(1) holds:
+               the token after Target decides ":" vs "=".                       *)
 Target      ::= REG | "_" ;
 OpExpr      ::= Literal
              | Opcode Atom*
@@ -797,6 +800,20 @@ NL          ::= "\n"+ ;
 **Verdict on the v5 grammar.** The v5 grammar was LL(1)-sound for every line of its own example except `try`: `try REG LABEL` carried no error argument, yet `@deny(r6:str)` expected one. The `TRY_LABEL` constraint above fixes that. `trap` was used in the example and grammar but missing from the opcode table; it is listed in §16.2.
 
 **Keyword vs. schema-name ambiguity.** Declaration keywords are single uppercase letters (`F`, `T`, `O`, `M`), and `SchemaIdent` and `UPPER` also start uppercase. To keep the first token unambiguous, **a `#schema` name must be at least two characters** (`Item`, `User`) **[ENFORCED]** — `F`, `T`, `O`, `M` on their own are always declarations. Function names are lowercase (`IDENT`); role and secret names are `UPPER` (`PayoutApprover`, `API_KEY`); schema names are Capitalised. `SchemaIdent` and `UPPER` share a lexical pattern; the **verifier** resolves them by declaration kind (`#schema` vs `#authority`/`#secret`), and rejects a name declared as both. *(Correction to v5: it used uppercase `PayoutApprover` and `API_KEY` while its `IDENT` rule required lowercase — the canonical example did not parse under its own grammar.)*
+
+### 16.1.1 Optional Annotation, Required by v0.1
+
+An assignment may now be written `r10 = add r4 r9`. The v0.1 verifier **rejects** it, with the same message it would give for any other missing information:
+
+```text
+E|L14|C01|TYPE_ANNOTATION_REQUIRED|fn=charge_card|block=@body|hint=add `:TYPE` after the target, or pass --infer
+```
+
+**Why the grammar allows it while the language forbids it.** Two reasons, both about measurement. The Step-4 trial has to compare one syntax against the other with the *same* binary and the same verifier; if the annotation is a grammar requirement, the leaner variant needs a second parser release and a corpus rewrite that can never be a like-for-like comparison. And a parser that accepts both costs one optional production, whereas retrofitting one later means re-releasing the grammar.
+
+**What the measurement already says about whether the leaner variant wins.** Dropping local annotations saves **887 of 5232 tokens (17.0%)** on the five-task corpus, which would leave CIA at roughly 4326 against Rust's 3898 (eight-vocabulary mean) — still **+11%**, so it shrinks the gap without closing it (§31.4). More importantly for design, only **156 of those 887 tokens (3.0%)** sit on scalar annotations that an opcode signature determines with certainty (`i64`, `str`, `bool`). The other **731 (14.0%)** are composite types — `res<…>`, `opt<…>`, `arr<…>` — mostly on `db.query`, `net.get`, `json.parse` and `llm.call`, whose result type comes from the schema or the remote contract and is *not* recoverable from the opcode. Removing those annotations does not remove the information; it moves it somewhere the compiler cannot see.
+
+**What `--infer` is and is not.** In v0.1 it is a **measurement mode**: it suppresses `TYPE_ANNOTATION_REQUIRED`, marks the program as unannotated, and nothing downstream may claim verification for it — no `cia build`, no receipt, no `PASSED`. It is not an inference engine, and `cia check --infer` on a program that would fail the type pass must still fail it. `cia fix` may only insert a type it has seen in the same `F` block; it may never guess one, because a guessed annotation is worse than a missing one: the missing one is a diagnostic, the guessed one is a false green.
 
 ### 16.2 Core Opcode Table (v0.1)
 
@@ -1113,6 +1130,7 @@ This document merges four sources. Where they disagreed, this is what won and wh
 | Dev codegen | TinyCC subprocess | TinyCC | TinyCC | **In-process Cranelift JIT / Winch** | No subprocess or linker in the inner loop (§4.1, §32.2). |
 | Release codegen | LLVM | LLVM | LLVM/C99 | **Cranelift object + `mold`/`wild`; LLVM deferred** | One backend, one bug surface (§32.3). |
 | Receipt | — | plaintext | toolchain-signed plaintext | **`RECEIPT\|…` display + DSSE/in-toto envelope + Verdict Record** | Closes Blocker #1 (§8.5.1). |
+| Type annotation | implicit everywhere | required everywhere | required everywhere | **Optional in the grammar, required by v0.1 verification** | Keeps one binary for the `--infer` A/B (§16.1.1, §22.6) without weakening v0.1 |
 
 **Preserved from v5 unchanged in substance:** single-file dossier (§3.1), formal grammar (§16.1), opcode table (§16.2), three security types (§6.2), `T#sec` / `O#sec`, `cia fuzz`, `cia replay`, `M`-blocks, `#ext` three-tier interop, `.cia.ledger`, Function Vault, Best-of-N, `cia fix`, Handler / `cia ui`, `opt<T>`, `#authority`, `#secret`, domain-bound secrets.
 
@@ -1152,6 +1170,7 @@ Two peer projects point in opposite directions: Vera removes names entirely and 
 
 * **Material.** Ten representative tasks, each dossier written twice from the same semantics: descriptive names (`calculate_vat_adjusted_total`, `invoice_owner_id`) and aggressive abbreviations (`vat`, `own`). Both parse; both verify; only `IDENT` spelling differs.
 * **Protocol.** The §22.2 weak-model study, unchanged: same tasks, same models, pass@1 / tokens to first green / retry count, plus the class of error the agent then makes when *patching* the file — the case where a short name finally costs a wrong referent.
+* **Mechanism already exists.** `cia check --infer` (§16.1.1) suppresses the annotation requirement in the same binary, so both corpora run through one verifier. The leaner corpus is produced mechanically (strip the annotation where the opcode signature determines the type, keep it at effect boundaries — measured at 623 tokens, §31.4) and does **not** need a second parser.
 * **Report the cost breakdown, not one number.** Input, cached input, reasoning and output tokens separately. The published 17%/67% result (§13.3) is a *composition* effect: input fell, cost rose, because the burden moved into reasoning. A single "tokens" figure would hide exactly the thing being tested.
 * **Outcome.** If abbreviation wins on total session cost, §13.3 is wrong and the policy reverses. If it is neutral or worse, descriptive names stay. Neutral counts as a win for descriptive names: readability for the Supervisor is then free.
 * **Cost.** A rename of existing fixtures and one study run. This is the cheapest experiment in §22 and the only one that can settle the question.
@@ -1493,7 +1512,7 @@ cia-cli          <- command-line interface, test harness, patch tool
 | Pass | What it checks | Output |
 | :--- | :--- | :--- |
 | SSA | Each register is assigned exactly once. Block-param registers are declared by the label, not by assignment. | `E|Lnn|Cnn|SSA_VIOLATION|reg=r3` |
-| Type | Every opcode's operands match its signature. try/need target labels are defined. ret type matches function return. | `E|Lnn|Cnn|TYPE_MISMATCH|expected=i64|got=str` |
+| Type | Every opcode's operands match its signature. try/need target labels are defined. ret type matches function return. Every assignment carries its annotation in v0.1 mode. | `E|Lnn|Cnn|TYPE_MISMATCH|expected=i64|got=str` |
 | #cap | Every effect opcode's effect is in the file's #cap. Every declared !effect is live at some ret. Mock targets are inside T-blocks only. | `E|Lnn|Cnn|CAP_MISSING|effect=net` |
 
 **Dependency:** cia-syntax.
@@ -1893,6 +1912,18 @@ Every line of CIA begins with `rN:type = `, and a measured assignment line is 11
 | `br cond a b` → `br_lt …` | **+3.12** | fusion is worse than composition |
 
 Applying every winner to the corpus saves about **209 tokens — 4.0%** (§31.4 counts `res<` 83×, `opt<` 8×, `arr<` 14×, `_ :unit` 12×, 187 spacing edits). Four percent does not close a 38% gap, and it is smaller than the variance between two competent authors. **Syntax tuning is not the lever.**
+
+**Fork A, measured separately.** One structural variant is not spelling but deletion: drop the `:Type` on local assignments and let the compiler infer. Measured line-by-line on the same corpus with the same eight vocabularies (baseline 5232 tokens on this line-summed method; the whole-file audit mean is 5344.6):
+
+| Variant | Tokens saved | CIA total | vs Rust (mean) |
+| :--- | ---: | ---: | ---: |
+| Drop annotations only where an opcode signature determines the type | 623 (11.9%) | 4609 | +18% |
+| Drop **all** local annotations | **887 (17.0%)** | 4345 | +11% |
+| …plus no spaces around `=` | 906 (17.3%) | 4326 | +11% |
+
+Three things follow. **The ceiling:** even deleting every annotation, CIA stays ~11% larger than Rust on this corpus, so Fork A is an improvement, not a rescue. **The composition:** 623 of the 887 tokens (70%) are on 145 lines whose result type the opcode determines — `add`, `lt`, `len`, `field`, `try`, `need`, `call` — and those 264 remaining tokens are on `db.query`, `net.get`, `json.parse` and `llm.call`, where the type comes from the schema or the remote contract and *deleting the annotation deletes information rather than ceremony*. (The count is conservative: `spawn`, `new` and `validate` are also determinable and were left in the kept set.) **The spacing surprise:** the A/B table priced `r10:i64 = ` → `r10:i64=` at −0.38 tokens per occurrence, but applied to the whole corpus it yields only **19 tokens**, because BPE already merges the space.
+
+That is why §16.1.1 keeps the annotation mandatory in v0.1 and makes only the *grammar* flexible: the 12% is real and worth measuring, but it is not reachable without either an inference pass over effect calls or a policy that guesses at exactly the boundary the types exist to protect.
 
 **Why the number is an upper bound on CIA's verbosity, not a verdict on the language.** Three biases push against CIA in this corpus, and one pushes for it:
 
